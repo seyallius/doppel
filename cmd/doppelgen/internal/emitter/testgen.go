@@ -765,7 +765,9 @@ func testFieldValue(field types.FieldInfo) string {
 	case types.CatStruct:
 		return fmt.Sprintf("%s{}", field.Type)
 	case types.CatInterface:
-		return "nil"
+		// Return a non-nil map for interface fields to properly test cloners
+		// that expect map[string]any (common for JSON metadata fields).
+		return `map[string]any{"k": "v"}`
 	case types.CatUnknown:
 		return "nil"
 	default:
@@ -805,12 +807,18 @@ func sliceTestValue(field types.FieldInfo) string {
 	elem := field.ElemType
 	isPrim := isBuiltinPrimitive(elem)
 	isAlias := field.ElemIsPrimitiveAlias
+	isAny := elem == "any" || elem == "interface{}"
+
 	if isPrim || isAlias {
 		underType := ""
 		if isAlias {
 			underType = field.ElemUnderlyingType
 		}
 		return fmt.Sprintf("%s{%s, %s}", field.Type, primitiveTestValue(elem, underType), primitiveTestValueAlternate(elem, underType))
+	}
+	if isAny {
+		// Use non-nil maps for any/interface elements to satisfy cloners expecting maps.
+		return fmt.Sprintf(`%s{map[string]any{"k": "v"}, map[string]any{"k": "other"}}`, field.Type)
 	}
 	return fmt.Sprintf("%s{{}, {}}", field.Type)
 }
@@ -839,7 +847,9 @@ func mapTestKey(field types.FieldInfo) string {
 func mapTestValueLiteral(field types.FieldInfo) string {
 	valType := field.ValueType
 	if valType == "any" || valType == "interface{}" {
-		return "nil"
+		// Return a non-nil map so that user-defined cloners expecting map[string]any
+		// don't fail on type assertions. This also properly tests deep cloning.
+		return `map[string]any{"k": "v"}`
 	}
 	if isBuiltinPrimitive(valType) {
 		return primitiveTestValue(valType, "")

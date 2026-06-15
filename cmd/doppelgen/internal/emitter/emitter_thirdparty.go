@@ -33,7 +33,7 @@ func (e *Emitter) emitThirdPartyField(field types.FieldInfo, structName, varName
 	e.emitLine(fmt.Sprintf("// Field: %s (third-party: %s) — auto-detected external type; convention function required.",
 		field.Name, field.Type))
 	e.emitLine(fmt.Sprintf("//todo(%s): implement a function with signature:", cloneFn))
-	e.emitLine(fmt.Sprintf("//   func %s(src %s) (%s, error)", cloneFn, field.Type, field.Type))
+	e.emitLine(fmt.Sprintf("//   func %s(srcVal %s) (%s, error)", cloneFn, field.Type, field.Type))
 
 	e.emitRaw(fmt.Sprintf("%s, err := %s(x.%s)", varName, cloneFn, field.Name))
 	e.emitRaw("if err != nil {")
@@ -58,7 +58,7 @@ func (e *Emitter) emitThirdPartySliceElem(field types.FieldInfo, structName, var
 
 	e.emitLine(fmt.Sprintf("// Field: %s (tag: deep) — slice of third-party type %s.", field.Name, field.ElemType))
 	e.emitLine(fmt.Sprintf("//todo(%s): implement a function with signature:", cloneFn))
-	e.emitLine(fmt.Sprintf("//   func %s(src %s) (%s, error)", cloneFn, field.ElemType, field.ElemType))
+	e.emitLine(fmt.Sprintf("//   func %s(srcVal %s) (%s, error)", cloneFn, field.ElemType, field.ElemType))
 
 	e.emitRaw(fmt.Sprintf("%s, err := manual.CloneSlice(x.%s, %s)", varName, field.Name, cloneFn))
 	e.emitRaw("if err != nil {")
@@ -83,7 +83,7 @@ func (e *Emitter) emitThirdPartyMapValue(field types.FieldInfo, structName, varN
 
 	e.emitLine(fmt.Sprintf("// Field: %s (tag: deep) — map with third-party value type %s.", field.Name, field.ValueType))
 	e.emitLine(fmt.Sprintf("//todo(%s): implement a function with signature:", cloneFn))
-	e.emitLine(fmt.Sprintf("//   func %s(src %s) (%s, error)", cloneFn, field.ValueType, field.ValueType))
+	e.emitLine(fmt.Sprintf("//   func %s(srcVal %s) (%s, error)", cloneFn, field.ValueType, field.ValueType))
 
 	e.emitRaw(fmt.Sprintf("%s, err := manual.CloneMap(x.%s, %s)", varName, field.Name, cloneFn))
 	e.emitRaw("if err != nil {")

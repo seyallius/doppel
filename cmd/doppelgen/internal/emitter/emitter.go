@@ -476,7 +476,7 @@ func (e *Emitter) emitInterfaceField(field types.FieldInfo, structName, varName 
 	cloneFn := fmt.Sprintf("Clone%s%s", structName, field.Name)
 	e.emitLine(fmt.Sprintf("// Field: %s (interface: %s) — interface values require custom clone logic.", field.Name, field.Type))
 	e.emitLine(fmt.Sprintf("//todo(%s): implement a function with signature:", cloneFn))
-	e.emitLine(fmt.Sprintf("//   func %s(src %s) (%s, error)", cloneFn, field.Type, field.Type))
+	e.emitLine(fmt.Sprintf("//   func %s(srcVal %s) (%s, error)", cloneFn, field.Type, field.Type))
 	e.emitRaw(fmt.Sprintf("%s, err := %s(x.%s)", varName, cloneFn, field.Name))
 	e.emitRaw("if err != nil {")
 	e.indent++
@@ -492,7 +492,7 @@ func (e *Emitter) emitInterfaceSliceElem(field types.FieldInfo, structName, varN
 	cloneFn := fmt.Sprintf("Clone%s%sElem", structName, field.Name)
 	e.emitLine(fmt.Sprintf("// Field: %s (tag: deep) — slice of interface type %s.", field.Name, field.ElemType))
 	e.emitLine(fmt.Sprintf("//todo(%s): implement a function with signature:", cloneFn))
-	e.emitLine(fmt.Sprintf("//   func %s(src %s) (%s, error)", cloneFn, field.ElemType, field.ElemType))
+	e.emitLine(fmt.Sprintf("//   func %s(srcVal %s) (%s, error)", cloneFn, field.ElemType, field.ElemType))
 	e.emitRaw(fmt.Sprintf("%s, err := manual.CloneSlice(x.%s, %s)", varName, field.Name, cloneFn))
 	e.emitRaw("if err != nil {")
 	e.indent++
@@ -508,7 +508,7 @@ func (e *Emitter) emitInterfaceMapValue(field types.FieldInfo, structName, varNa
 	cloneFn := fmt.Sprintf("Clone%s%sVal", structName, field.Name)
 	e.emitLine(fmt.Sprintf("// Field: %s (tag: deep) — map with interface value type %s.", field.Name, field.ValueType))
 	e.emitLine(fmt.Sprintf("//todo(%s): implement a function with signature:", cloneFn))
-	e.emitLine(fmt.Sprintf("//   func %s(src %s) (%s, error)", cloneFn, field.ValueType, field.ValueType))
+	e.emitLine(fmt.Sprintf("//   func %s(srcVal %s) (%s, error)", cloneFn, field.ValueType, field.ValueType))
 	e.emitRaw(fmt.Sprintf("%s, err := manual.CloneMap(x.%s, %s)", varName, field.Name, cloneFn))
 	e.emitRaw("if err != nil {")
 	e.indent++

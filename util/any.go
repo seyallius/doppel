@@ -4,6 +4,7 @@ package util
 import (
 	"encoding/json"
 	"fmt"
+	"reflect"
 	"time"
 )
 
@@ -15,7 +16,8 @@ import (
 // convention-based //todo stubs (e.g., CloneEntityFieldNameVal) when dealing with
 // schemaless JSON payloads (map[string]any).
 //
-// Performance: Very fast. It uses zero reflection, relying only on Go's type switch.
+// Performance: Very fast for known types. Falls back to reflection only for
+// unknown types to safely handle the "Go typed-nil interface gotcha".
 //
 // Limitations:
 //   - Fails on custom structs hidden inside the `any` interface.
@@ -23,6 +25,7 @@ import (
 //
 // If your `any` payload contains custom structs, use CloneAnyViaJSON instead.
 func CloneAny(value any) (any, error) {
+	// Fast path: true nil interface
 	if value == nil {
 		return nil, nil
 	}
@@ -102,7 +105,23 @@ func CloneAny(value any) (any, error) {
 		return clonePtr(v), nil
 
 	default:
-		return nil, fmt.Errorf("doppel/util: unsupported type %T (if this is a custom struct inside an `any` payload, use util.CloneAnyViaJSON instead)", v)
+		// THE GO INTERFACE NIL GOTCHA:
+		// When a typed nil (e.g., a nil map, slice, or pointer) is passed into an `any`
+		// interface, the interface itself is NOT nil. It holds a (Type, Value) tuple
+		// where Type is the concrete type and Value is nil.
+		// Because the Type part is not nil, `value == nil` evaluates to false.
+		// We use reflect to safely detect and handle typed nils without panicking.
+		rv := reflect.ValueOf(value)
+		switch rv.Kind() {
+		case reflect.Map, reflect.Slice, reflect.Ptr, reflect.Chan, reflect.Func, reflect.Interface:
+			if rv.IsNil() {
+				return nil, nil // Successfully caught the typed nil!
+			}
+		default:
+		}
+
+		// If it's not a typed nil, it's a custom type we don't know how to clone.
+		return nil, fmt.Errorf("doppel/util: unsupported type `%T` (if this is a custom struct inside an `any` payload, use dynamic.CloneAnyViaJSON instead)", value)
 	}
 }
 

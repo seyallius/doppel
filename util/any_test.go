@@ -7,6 +7,7 @@ import (
 	"time"
 
 	"github.com/seyallius/doppel/util"
+	"github.com/stretchr/testify/require"
 )
 
 // ----------------------------------------- Test Fixtures --------------------------------------- //
@@ -171,6 +172,42 @@ func TestCloneAny_UnsupportedType(t *testing.T) {
 	_, err := util.CloneAny(src)
 	if err == nil {
 		t.Fatal("expected error for unsupported custom struct, got nil")
+	}
+}
+
+// TestCloneAny_NilInterface verifies that nils and typed nils are handled correctly.
+func TestCloneAny_NilInterface(t *testing.T) {
+	t.Parallel()
+
+	type customString string
+	testCases := []struct {
+		name string
+		in   any
+	}{
+		{"nil", nil},
+		{"empty map declaration", map[string]any{}},
+		{"typed nil custom map", (map[customString]any)(nil)},
+		{"empty map creation", make(map[string]any)},
+		{"empty slice declaration", []any{}},
+		{"empty slice creation", new(string)},
+		{"typed nil ptr", (*string)(nil)},
+		{"typed nil slice", ([]string)(nil)},
+	}
+
+	for _, tc := range testCases {
+		tc := tc
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+
+			got, err := util.CloneAny(tc.in)
+			require.NoError(t, err)
+
+			if got == nil {
+				return
+			}
+
+			require.Equal(t, tc.in, got)
+		})
 	}
 }
 

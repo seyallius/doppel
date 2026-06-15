@@ -92,17 +92,12 @@ func resolveTypeCategoryWithAliases(fi *types.FieldInfo, aliases primitiveAliasM
 			// Check if it's a primitive alias first!
 			if underlying, ok := aliases[inner]; ok {
 				fi.TypeCategory = types.CatPtrPrimitive
-				fi.PointedToType = underlying
+				fi.PointedToType = inner
+				fi.PointedToIsPrimitiveAlias = true
+				fi.PointedToUnderlyingType = underlying
 			} else {
 				fi.TypeCategory = types.CatPtrStruct
 				fi.PointedToType = inner
-			}
-		case isSelectorType(inner):
-			fi.PointedToType = inner
-			if fi.IsThirdParty {
-				fi.TypeCategory = types.CatThirdPartyPtrStruct
-			} else {
-				fi.TypeCategory = types.CatPtrStruct
 			}
 		default:
 			fi.TypeCategory = types.CatUnknown
@@ -114,8 +109,9 @@ func resolveTypeCategoryWithAliases(fi *types.FieldInfo, aliases primitiveAliasM
 	if strings.HasPrefix(t, "[]") {
 		fi.TypeCategory = types.CatSlice
 		fi.ElemType = t[2:]
-		if _, ok := aliases[fi.ElemType]; ok {
+		if underlying, ok := aliases[fi.ElemType]; ok {
 			fi.ElemIsPrimitiveAlias = true
+			fi.ElemUnderlyingType = underlying
 		}
 		return
 	}
@@ -126,8 +122,13 @@ func resolveTypeCategoryWithAliases(fi *types.FieldInfo, aliases primitiveAliasM
 		key, val := parseMapType(t)
 		fi.KeyType = key
 		fi.ValueType = val
-		if _, ok := aliases[val]; ok {
+		if underlying, ok := aliases[key]; ok {
+			fi.KeyIsPrimitiveAlias = true
+			fi.KeyUnderlyingType = underlying
+		}
+		if underlying, ok := aliases[val]; ok {
 			fi.ValueIsPrimitiveAlias = true
+			fi.ValueUnderlyingType = underlying
 		}
 		return
 	}

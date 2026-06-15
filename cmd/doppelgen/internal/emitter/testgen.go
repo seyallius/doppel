@@ -15,8 +15,6 @@ import (
 	"golang.org/x/tools/imports"
 )
 
-//fixme(type-alias-testgen): Skip fields that have type alias for map or slice entirely in tests.
-
 // -------------------------------------------- Types --------------------------------------------
 
 // testEmitter holds state for a single test-file generation run.
@@ -231,12 +229,7 @@ func (e *testEmitter) emitDeepEqualTest(info *types.StructInfo) {
 	e.emitComment("reflect.DeepEqual check — every non-skip field must have the same value.")
 
 	for _, field := range info.Fields {
-		if field.Directive.Skip {
-			// Skip fields must be zero in the clone — verified in emitSkipTest.
-			continue
-		}
-		if field.Directive.Empty {
-			// Empty fields have a different (empty) value by design — verified in emitEmptyTest.
+		if field.Directive.Skip || field.Directive.Empty {
 			continue
 		}
 		e.emitRaw(fmt.Sprintf("if !reflect.DeepEqual(clone.%s, original.%s) {", field.Name, field.Name))
@@ -318,39 +311,44 @@ func (e *testEmitter) emitMutationSubTest(field types.FieldInfo, structName stri
 
 	switch field.TypeCategory {
 	case types.CatSlice:
-		if isBuiltinPrimitive(field.ElemType) {
-			// --- Direction 1: mutate clone → original unchanged ---
-			e.emitRaw("{") // Start block scope for direction 1
+		isPrim := isBuiltinPrimitive(field.ElemType)
+		isAlias := field.ElemIsPrimitiveAlias
+		if isPrim || isAlias {
+			underType := ""
+			if isAlias {
+				underType = field.ElemUnderlyingType
+			}
+
+			e.emitRaw("{")
 			e.indent++
 			e.emitComment("Direction 1: mutate clone's slice → original must be unaffected.")
 			buildOriginal(structName)
 			clone()
 			e.emitRaw(fmt.Sprintf("beforeOriginal := original.%s[0]", field.Name))
-			e.emitRaw(fmt.Sprintf("clone.%s[0] = %s", field.Name, alternateSliceValue(field.ElemType)))
+			e.emitRaw(fmt.Sprintf("clone.%s[0] = %s", field.Name, alternateSliceValue(field.ElemType, underType)))
 			e.emitRaw(fmt.Sprintf("if !reflect.DeepEqual(original.%s[0], beforeOriginal) {", field.Name))
 			e.indent++
 			e.emitRaw(fmt.Sprintf(`t.Errorf("field %s: mutating clone affected original: got %%v, want %%v", original.%s[0], beforeOriginal)`, field.Name, field.Name))
 			e.indent--
 			e.emitRaw("}")
 			e.indent--
-			e.emitRaw("}") // End block scope for direction 1
+			e.emitRaw("}")
 			e.emitBlankLine()
 
-			// --- Direction 2: mutate original → clone unchanged ---
-			e.emitRaw("{") // Start block scope for direction 2
+			e.emitRaw("{")
 			e.indent++
 			e.emitComment("Direction 2: mutate original's slice → clone must be unaffected.")
 			buildOriginal(structName)
 			clone()
 			e.emitRaw(fmt.Sprintf("beforeClone := clone.%s[0]", field.Name))
-			e.emitRaw(fmt.Sprintf("original.%s[0] = %s", field.Name, alternateSliceValue(field.ElemType)))
+			e.emitRaw(fmt.Sprintf("original.%s[0] = %s", field.Name, alternateSliceValue(field.ElemType, underType)))
 			e.emitRaw(fmt.Sprintf("if !reflect.DeepEqual(clone.%s[0], beforeClone) {", field.Name))
 			e.indent++
 			e.emitRaw(fmt.Sprintf(`t.Errorf("field %s: mutating original affected clone: got %%v, want %%v", clone.%s[0], beforeClone)`, field.Name, field.Name))
 			e.indent--
 			e.emitRaw("}")
 			e.indent--
-			e.emitRaw("}") // End block scope for direction 2
+			e.emitRaw("}")
 		} else {
 			// Non-primitive slice: verify backing array pointers differ.
 			e.emitComment("Struct-element slice: verify backing array is independent (different pointer).")
@@ -364,11 +362,14 @@ func (e *testEmitter) emitMutationSubTest(field types.FieldInfo, structName stri
 		}
 
 	case types.CatMap:
-		if isBuiltinPrimitive(field.ValueType) {
-			mutKey := mapTestKey(field.KeyType)
-			mutVal := alternateMapValue(field.ValueType)
+		isPrim := isBuiltinPrimitive(field.ValueType)
+		isAlias := field.ValueIsPrimitiveAlias
+		isAny := (field.ValueType == "any" || field.ValueType == "interface{}")
 
-			// --- Direction 1: mutate clone → original unchanged ---
+		if isPrim || isAlias || isAny {
+			mutKey := mapTestKey(field)
+			mutVal := alternateMapValue(field)
+
 			e.emitRaw("{")
 			e.indent++
 			e.emitComment("Direction 1: mutate clone's map → original must be unaffected.")
@@ -401,8 +402,7 @@ func (e *testEmitter) emitMutationSubTest(field types.FieldInfo, structName stri
 			e.indent--
 			e.emitRaw("}")
 		} else {
-			// Struct-value map: verify the map headers are different objects by adding a new key.
-			newKey := mapTestKey(field.KeyType)
+			newKey := mapTestKey(field)
 			e.emitComment("Struct-value map: verify the two maps are independent (new key inserted in clone must not appear in original).")
 			buildOriginal(structName)
 			clone()
@@ -415,8 +415,13 @@ func (e *testEmitter) emitMutationSubTest(field types.FieldInfo, structName stri
 		}
 
 	case types.CatPtrPrimitive:
-		origVal := primitiveTestValue(field.PointedToType)
-		altVal := alternateSliceValue(field.PointedToType)
+		origType := field.PointedToType
+		underType := ""
+		if field.PointedToIsPrimitiveAlias {
+			underType = field.PointedToUnderlyingType
+		}
+		origVal := primitiveTestValue(origType, underType)
+		altVal := alternateSliceValue(origType, underType)
 
 		// --- Direction 1: mutate clone → original unchanged ---
 		e.emitRaw("{")
@@ -569,8 +574,14 @@ func (e *testEmitter) emitShallowTest(info *types.StructInfo) {
 		e.emitComment(fmt.Sprintf("Shallow-tagged field %s: mutation of original must be visible in clone (shared reference).", field.Name))
 		switch field.TypeCategory {
 		case types.CatSlice:
-			if isBuiltinPrimitive(field.ElemType) {
-				e.emitRaw(fmt.Sprintf("original.%s[0] = %s", field.Name, alternateSliceValue(field.ElemType)))
+			isPrim := isBuiltinPrimitive(field.ElemType)
+			isAlias := field.ElemIsPrimitiveAlias
+			if isPrim || isAlias {
+				underType := ""
+				if isAlias {
+					underType = field.ElemUnderlyingType
+				}
+				e.emitRaw(fmt.Sprintf("original.%s[0] = %s", field.Name, alternateSliceValue(field.ElemType, underType)))
 				e.emitRaw(fmt.Sprintf("if !reflect.DeepEqual(clone.%s[0], original.%s[0]) {", field.Name, field.Name))
 				e.indent++
 				e.emitRaw(fmt.Sprintf(`t.Errorf("shallow field %s: clone did not reflect original mutation — expected shared reference")`, field.Name))
@@ -584,9 +595,12 @@ func (e *testEmitter) emitShallowTest(info *types.StructInfo) {
 				e.emitRaw("}")
 			}
 		case types.CatMap:
-			if isBuiltinPrimitive(field.ValueType) {
-				e.emitRaw(fmt.Sprintf("original.%s[%s] = %s", field.Name, mapTestKey(field.KeyType), alternateMapValue(field.ValueType)))
-				e.emitRaw(fmt.Sprintf("if !reflect.DeepEqual(clone.%s[%s], original.%s[%s]) {", field.Name, mapTestKey(field.KeyType), field.Name, mapTestKey(field.KeyType)))
+			isPrim := isBuiltinPrimitive(field.ValueType)
+			isAlias := field.ValueIsPrimitiveAlias
+			isAny := (field.ValueType == "any" || field.ValueType == "interface{}")
+			if isPrim || isAlias || isAny {
+				e.emitRaw(fmt.Sprintf("original.%s[%s] = %s", field.Name, mapTestKey(field), alternateMapValue(field)))
+				e.emitRaw(fmt.Sprintf("if !reflect.DeepEqual(clone.%s[%s], original.%s[%s]) {", field.Name, mapTestKey(field), field.Name, mapTestKey(field)))
 				e.indent++
 				e.emitRaw(fmt.Sprintf(`t.Errorf("shallow field %s: clone did not reflect original map mutation — expected shared reference")`, field.Name))
 				e.indent--
@@ -734,13 +748,18 @@ func (e *testEmitter) emitCloneTagStubTest(info *types.StructInfo) {
 func testFieldValue(field types.FieldInfo) string {
 	switch field.TypeCategory {
 	case types.CatPrimitive:
-		return primitiveTestValue(field.Type)
+		return primitiveTestValue(field.Type, field.UnderlyingType)
 	case types.CatSlice:
 		return sliceTestValue(field)
 	case types.CatMap:
 		return mapTestLiteral(field)
 	case types.CatPtrPrimitive:
-		return fmt.Sprintf("ptr(%s)", primitiveTestValue(field.PointedToType))
+		origType := field.PointedToType
+		underType := ""
+		if field.PointedToIsPrimitiveAlias {
+			underType = field.PointedToUnderlyingType
+		}
+		return fmt.Sprintf("ptr(%s)", primitiveTestValue(origType, underType))
 	case types.CatPtrStruct:
 		return fmt.Sprintf("&%s{}", field.PointedToType)
 	case types.CatStruct:
@@ -755,46 +774,25 @@ func testFieldValue(field types.FieldInfo) string {
 }
 
 // primitiveTestValue returns a non-zero Go literal for a primitive type.
-func primitiveTestValue(typeStr string) string {
-	switch typeStr {
+func primitiveTestValue(originalType, underlyingType string) string {
+	if underlyingType == "" {
+		underlyingType = originalType
+	}
+	switch underlyingType {
 	case "string":
 		return `"test"`
 	case "bool":
 		return "true"
 	case "int":
 		return "1"
-	case "int8":
-		return "int8(1)"
-	case "int16":
-		return "int16(1)"
-	case "int32":
-		return "int32(1)"
-	case "int64":
-		return "int64(1)"
-	case "uint":
-		return "uint(1)"
-	case "uint8":
-		return "uint8(1)"
-	case "uint16":
-		return "uint16(1)"
-	case "uint32":
-		return "uint32(1)"
-	case "uint64":
-		return "uint64(1)"
+	case "int8", "int16", "int32", "int64", "uint", "uint8", "uint16", "uint32", "uint64", "byte", "rune", "uintptr":
+		return fmt.Sprintf("%s(1)", originalType)
 	case "float32":
-		return "float32(1.0)"
+		return fmt.Sprintf("%s(1.0)", originalType)
 	case "float64":
 		return "1.0"
-	case "byte":
-		return "byte(1)"
-	case "rune":
-		return "rune(65)"
-	case "complex64":
-		return "complex64(1 + 0i)"
-	case "complex128":
-		return "complex128(1 + 0i)"
-	case "uintptr":
-		return "uintptr(1)"
+	case "complex64", "complex128":
+		return fmt.Sprintf("%s(1 + 0i)", originalType)
 	case "error":
 		return `fmt.Errorf("test")`
 	default:
@@ -805,100 +803,109 @@ func primitiveTestValue(typeStr string) string {
 // sliceTestValue returns a Go literal for a non-empty slice.
 func sliceTestValue(field types.FieldInfo) string {
 	elem := field.ElemType
-	if isBuiltinPrimitive(elem) {
-		return fmt.Sprintf("%s{%s, %s}", field.Type, primitiveTestValue(elem), primitiveTestValueAlternate(elem))
+	isPrim := isBuiltinPrimitive(elem)
+	isAlias := field.ElemIsPrimitiveAlias
+	if isPrim || isAlias {
+		underType := ""
+		if isAlias {
+			underType = field.ElemUnderlyingType
+		}
+		return fmt.Sprintf("%s{%s, %s}", field.Type, primitiveTestValue(elem, underType), primitiveTestValueAlternate(elem, underType))
 	}
 	return fmt.Sprintf("%s{{}, {}}", field.Type)
 }
 
 // mapTestLiteral returns a Go literal for a non-empty map.
 func mapTestLiteral(field types.FieldInfo) string {
-	key := field.KeyType
-	val := field.ValueType
-	return fmt.Sprintf("%s{%s: %s}", field.Type, mapTestKey(key), mapTestValueLiteral(val))
+	return fmt.Sprintf("%s{%s: %s}", field.Type, mapTestKey(field), mapTestValueLiteral(field))
 }
 
 // mapTestKey returns a Go expression for a test map key.
-func mapTestKey(keyType string) string {
-	if keyType == "string" {
+func mapTestKey(field types.FieldInfo) string {
+	keyType := field.KeyType
+	if keyType == "any" || keyType == "interface{}" {
 		return `"k"`
 	}
 	if isBuiltinPrimitive(keyType) {
-		return primitiveTestValue(keyType)
+		return primitiveTestValue(keyType, "")
+	}
+	if field.KeyIsPrimitiveAlias {
+		return primitiveTestValue(keyType, field.KeyUnderlyingType)
 	}
 	return fmt.Sprintf("%s{}", keyType)
 }
 
 // mapTestValueLiteral returns a Go expression for a test map value.
-func mapTestValueLiteral(valType string) string {
+func mapTestValueLiteral(field types.FieldInfo) string {
+	valType := field.ValueType
+	if valType == "any" || valType == "interface{}" {
+		return "nil"
+	}
 	if isBuiltinPrimitive(valType) {
-		return primitiveTestValue(valType)
+		return primitiveTestValue(valType, "")
+	}
+	if field.ValueIsPrimitiveAlias {
+		return primitiveTestValue(valType, field.ValueUnderlyingType)
 	}
 	return fmt.Sprintf("%s{}", valType)
 }
 
 // alternateSliceValue returns a different literal than the default test value, used to detect shared backing memory.
-func alternateSliceValue(elemType string) string {
-	switch elemType {
+func alternateSliceValue(originalType, underlyingType string) string {
+	if underlyingType == "" {
+		underlyingType = originalType
+	}
+	switch underlyingType {
 	case "string":
 		return `"modified"`
 	case "bool":
 		return "false"
-	case "int", "int8", "int16", "int32", "int64":
+	case "int":
 		return "999"
-	case "uint", "uint8", "uint16", "uint32", "uint64":
-		return "999"
+	case "int8", "int16", "int32", "int64", "uint", "uint8", "uint16", "uint32", "uint64", "byte", "rune", "uintptr":
+		return fmt.Sprintf("%s(99)", originalType)
 	case "float32", "float64":
 		return "999.0"
-	case "byte":
-		return "byte(99)"
-	case "rune":
-		return "rune(90)"
 	default:
 		return `"modified"`
 	}
 }
 
 // alternateMapValue returns a different literal for map value mutation.
-func alternateMapValue(valType string) string {
-	return alternateSliceValue(valType)
+func alternateMapValue(field types.FieldInfo) string {
+	valType := field.ValueType
+	if valType == "any" || valType == "interface{}" {
+		return `"modified"`
+	}
+	if isBuiltinPrimitive(valType) {
+		return alternateSliceValue(valType, "")
+	}
+	if field.ValueIsPrimitiveAlias {
+		return alternateSliceValue(valType, field.ValueUnderlyingType)
+	}
+	return `"modified"`
 }
 
 // primitiveTestValueAlternate returns a second, distinct non-zero literal for a primitive type.
-func primitiveTestValueAlternate(typeStr string) string {
-	switch typeStr {
+func primitiveTestValueAlternate(originalType, underlyingType string) string {
+	if underlyingType == "" {
+		underlyingType = originalType
+	}
+	switch underlyingType {
 	case "string":
 		return `"other"`
 	case "bool":
 		return "false"
 	case "int":
 		return "2"
-	case "int8":
-		return "int8(2)"
-	case "int16":
-		return "int16(2)"
-	case "int32":
-		return "int32(2)"
-	case "int64":
-		return "int64(2)"
-	case "uint":
-		return "uint(2)"
-	case "uint8":
-		return "uint8(2)"
-	case "uint16":
-		return "uint16(2)"
-	case "uint32":
-		return "uint32(2)"
-	case "uint64":
-		return "uint64(2)"
+	case "int8", "int16", "int32", "int64", "uint", "uint8", "uint16", "uint32", "uint64", "byte", "rune", "uintptr":
+		return fmt.Sprintf("%s(2)", originalType)
 	case "float32":
-		return "float32(2.0)"
+		return fmt.Sprintf("%s(2.0)", originalType)
 	case "float64":
 		return "2.0"
-	case "byte":
-		return "byte(2)"
-	case "rune":
-		return "rune(66)"
+	case "complex64", "complex128":
+		return fmt.Sprintf("%s(2 + 0i)", originalType)
 	default:
 		return `"other"`
 	}
@@ -908,7 +915,11 @@ func primitiveTestValueAlternate(typeStr string) string {
 func zeroValue(field types.FieldInfo) string {
 	switch field.TypeCategory {
 	case types.CatPrimitive:
-		return primitiveZeroValue(field.Type)
+		underType := ""
+		if field.UnderlyingType != "" {
+			underType = field.UnderlyingType
+		}
+		return primitiveZeroValue(field.Type, underType)
 	case types.CatSlice, types.CatMap:
 		return "nil"
 	case types.CatPtrPrimitive, types.CatPtrStruct:
@@ -923,40 +934,23 @@ func zeroValue(field types.FieldInfo) string {
 }
 
 // primitiveZeroValue returns the zero-value expression for a primitive type.
-func primitiveZeroValue(typeStr string) string {
-	switch typeStr {
+func primitiveZeroValue(originalType, underlyingType string) string {
+	if underlyingType == "" {
+		underlyingType = originalType
+	}
+	switch underlyingType {
 	case "string":
 		return `""`
 	case "bool":
 		return "false"
 	case "int":
 		return "0"
-	case "int8":
-		return "int8(0)"
-	case "int16":
-		return "int16(0)"
-	case "int32":
-		return "int32(0)"
-	case "int64":
-		return "int64(0)"
-	case "uint":
-		return "uint(0)"
-	case "uint8":
-		return "uint8(0)"
-	case "uint16":
-		return "uint16(0)"
-	case "uint32":
-		return "uint32(0)"
-	case "uint64":
-		return "uint64(0)"
-	case "float32":
-		return "float32(0)"
-	case "float64":
+	case "int8", "int16", "int32", "int64", "uint", "uint8", "uint16", "uint32", "uint64", "byte", "rune", "uintptr":
+		return fmt.Sprintf("%s(0)", originalType)
+	case "float32", "float64":
 		return "0.0"
-	case "byte":
-		return "byte(0)"
-	case "rune":
-		return "rune(0)"
+	case "complex64", "complex128":
+		return fmt.Sprintf("%s(0 + 0i)", originalType)
 	default:
 		return `""`
 	}

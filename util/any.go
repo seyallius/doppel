@@ -8,6 +8,31 @@ import (
 	"time"
 )
 
+// --------------------------------------------- Types ---------------------------------------------- //
+
+// CloneAnyFallbackFunc is a function that is invoked when a type cannot be
+// determined at compile time. It is called with the input value and should
+// return a deep copy of that value.
+//
+// This fallback function is used when dealing with schemaless JSON payloads
+// (map[string]any).
+//
+// Example:
+//
+//	cloned, err := CloneAny(src, func(src any) (any, error) {
+//	    data, err := json.Marshal(src)
+//	    if err != nil {
+//	        return nil, err
+//	    }
+//	    var dst any
+//	    err = json.Unmarshal(data, &dst)
+//	    if err != nil {
+//	        return nil, err
+//	    }
+//	    return dst, nil
+//	})
+type CloneAnyFallbackFunc func(any) (any, error)
+
 // -------------------------------------------- Public API ------------------------------------------ //
 
 // CloneAny creates a deep copy of an untyped (any) value using explicit runtime type switches.
@@ -24,10 +49,15 @@ import (
 //   - Fails on defined types based on slices/maps/pointers (e.g., type MySlice []string).
 //
 // If your `any` payload contains custom structs or defined containers, use CloneAnyViaJSON instead.
-func CloneAny(value any) (any, error) {
+func CloneAny(value any, fallbackFunc ...CloneAnyFallbackFunc) (any, error) {
 	// Fast path: true nil interface
 	if value == nil {
 		return nil, nil
+	}
+
+	var fallback CloneAnyFallbackFunc
+	if len(fallbackFunc) > 0 && fallbackFunc[0] != nil {
+		fallback = fallbackFunc[0]
 	}
 
 	switch v := value.(type) {
@@ -40,9 +70,9 @@ func CloneAny(value any) (any, error) {
 
 	// === Maps ===
 	case map[string]any:
-		return cloneMapAny(v)
+		return cloneMapAny(v, fallback)
 	case map[int]any:
-		return cloneMapAny(v)
+		return cloneMapAny(v, fallback)
 	case map[string]string:
 		return cloneMapPrimitive(v), nil
 	case map[string]int:
@@ -54,7 +84,7 @@ func CloneAny(value any) (any, error) {
 
 	// === Slices ===
 	case []any:
-		return cloneSliceAny(v)
+		return cloneSliceAny(v, fallback)
 	case []string:
 		return clonePrimitiveSlice(v), nil
 	case []int:
@@ -103,6 +133,8 @@ func CloneAny(value any) (any, error) {
 		return clonePtr(v), nil
 	case *time.Time:
 		return clonePtr(v), nil
+	case *time.Duration:
+		return clonePtr(v), nil
 
 	default:
 		// THE GO INTERFACE NIL GOTCHA:
@@ -144,15 +176,36 @@ func CloneAny(value any) (any, error) {
 		// array" gotcha because reflect.MakeSlice/MakeMap allocates entirely new memory.
 		switch rv.Kind() {
 		case reflect.Map:
-			return cloneMapReflect(rv)
+			return cloneMapReflect(rv, fallback)
 		case reflect.Slice:
-			return cloneSliceReflect(rv)
+			return cloneSliceReflect(rv, fallback)
 		}
 
-		// If it's a defined type based on a slice/map/ptr, or a custom struct, we can't safely
-		// deep copy it without full reflection traversal (which risks the slice backing-array gotcha).
-		return nil, fmt.Errorf("doppel/util: unsupported type `%T` (if this is a custom struct or defined container type inside an `any` payload, use util.CloneAnyViaJSON instead)", value)
+		// 4. CUSTOM STRUCTS / POINTERS TO STRUCTS -> Delegate to Fallback!
+		if fallback != nil {
+			return fallback(value)
+		}
+
+		return nil, fmt.Errorf("doppel/util: unsupported type `%T`. Provide a fallback function to clone custom domain types, or use `util.CloneAnyViaJSON`", value)
 	}
+}
+
+// CloneMapOfAny creates a deep copy of a map with untyped (any) values.
+// It accepts a fallback function to handle custom domain types hidden inside the `any` values.
+func CloneMapOfAny[K comparable](mapp map[K]any, fallback CloneAnyFallbackFunc) (map[K]any, error) {
+	if mapp == nil {
+		return nil, nil
+	}
+
+	cloned := make(map[K]any, len(mapp))
+	for k, v := range mapp {
+		clonedVal, err := CloneAny(v, fallback)
+		if err != nil {
+			return nil, fmt.Errorf("doppel/util: CloneMapOfAny key [%v]: %w", k, err)
+		}
+		cloned[k] = clonedVal
+	}
+	return cloned, nil
 }
 
 // CloneAnyViaJSON creates a deep copy of an untyped (any) value by marshaling it to JSON and unmarshaling it back.
@@ -200,13 +253,13 @@ func clonePrimitiveSlice[T any](src []T) []T {
 }
 
 // cloneMapAny handles the recursive cloning of maps with 'any' values.
-func cloneMapAny[K comparable](src map[K]any) (map[K]any, error) {
+func cloneMapAny[K comparable](src map[K]any, fallback CloneAnyFallbackFunc) (map[K]any, error) {
 	if src == nil {
 		return nil, nil
 	}
 	copied := make(map[K]any, len(src))
 	for k, val := range src {
-		copiedVal, err := CloneAny(val)
+		copiedVal, err := CloneAny(val, fallback)
 		if err != nil {
 			return nil, fmt.Errorf("doppel/util: map copy failed for key %v: %w", k, err)
 		}
@@ -230,13 +283,13 @@ func cloneMapPrimitive[K comparable, V any](src map[K]V) map[K]V {
 }
 
 // cloneSliceAny handles the recursive cloning of slices with 'any' elements.
-func cloneSliceAny(src []any) ([]any, error) {
+func cloneSliceAny(src []any, fallback CloneAnyFallbackFunc) ([]any, error) {
 	if src == nil {
 		return nil, nil
 	}
 	copied := make([]any, len(src))
 	for i, val := range src {
-		copiedVal, err := CloneAny(val)
+		copiedVal, err := CloneAny(val, fallback)
 		if err != nil {
 			return nil, fmt.Errorf("doppel/util: slice copy failed at index %d: %w", i, err)
 		}
@@ -257,7 +310,7 @@ func clonePtr[T any](src *T) *T {
 // cloneMapReflect uses reflection to deep copy a map of any defined or builtin type.
 // This serves as the fallback for maps that don't match the fast-path type switch
 // (e.g., map[StepMetadataKey]any where StepMetadataKey is a defined type).
-func cloneMapReflect(rv reflect.Value) (any, error) {
+func cloneMapReflect(rv reflect.Value, fallback CloneAnyFallbackFunc) (any, error) {
 	if rv.IsNil() {
 		return nil, nil
 	}
@@ -267,7 +320,7 @@ func cloneMapReflect(rv reflect.Value) (any, error) {
 		k := iter.Key()
 		v := iter.Value()
 
-		clonedVal, err := CloneAny(v.Interface())
+		clonedVal, err := CloneAny(v.Interface(), fallback)
 		if err != nil {
 			return nil, fmt.Errorf("doppel/util: map copy failed for key %v: %w", k.Interface(), err)
 		}
@@ -288,14 +341,14 @@ func cloneMapReflect(rv reflect.Value) (any, error) {
 }
 
 // cloneSliceReflect uses reflection to deep copy a slice of any defined or builtin type.
-func cloneSliceReflect(rv reflect.Value) (any, error) {
+func cloneSliceReflect(rv reflect.Value, fallback CloneAnyFallbackFunc) (any, error) {
 	if rv.IsNil() {
 		return nil, nil
 	}
 	newSlice := reflect.MakeSlice(rv.Type(), rv.Len(), rv.Cap())
 	for i := 0; i < rv.Len(); i++ {
 		v := rv.Index(i)
-		clonedVal, err := CloneAny(v.Interface())
+		clonedVal, err := CloneAny(v.Interface(), fallback)
 		if err != nil {
 			return nil, fmt.Errorf("doppel/util: slice copy failed at index %d: %w", i, err)
 		}

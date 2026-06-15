@@ -211,6 +211,23 @@ func TestCloneAny_NilInterface(t *testing.T) {
 	}
 }
 
+func TestCloneAny_DefinedPrimitive(t *testing.T) {
+	t.Parallel()
+
+	// stepStatus is a defined type, not a type alias.
+	// It will bypass `case string:` and hit the reflect.Kind() fallback.
+	type stepStatus string
+	var x any = stepStatus("active")
+
+	got, err := util.CloneAny(x)
+	require.NoError(t, err)
+	require.Equal(t, x, got)
+
+	// Verify the exact type is preserved
+	_, ok := got.(stepStatus)
+	require.True(t, ok, "expected defined type stepStatus to be preserved")
+}
+
 // TestCloneAnyViaJSON_CustomStruct verifies the JSON round-trip fallback.
 // WARNING: This test explicitly documents the type-coercion gotcha!
 func TestCloneAnyViaJSON_CustomStruct(t *testing.T) {

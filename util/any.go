@@ -17,13 +17,13 @@ import (
 // schemaless JSON payloads (map[string]any).
 //
 // Performance: Very fast for known types. Falls back to reflection only for
-// unknown types to safely handle the "Go typed-nil interface gotcha".
+// unknown types to safely handle the "Go typed-nil interface gotcha" and defined primitives.
 //
 // Limitations:
 //   - Fails on custom structs hidden inside the `any` interface.
-//   - Fails on deeply nested combinations not explicitly handled (e.g., map[string][]CustomStruct).
+//   - Fails on defined types based on slices/maps/pointers (e.g., type MySlice []string).
 //
-// If your `any` payload contains custom structs, use CloneAnyViaJSON instead.
+// If your `any` payload contains custom structs or defined containers, use CloneAnyViaJSON instead.
 func CloneAny(value any) (any, error) {
 	// Fast path: true nil interface
 	if value == nil {
@@ -112,16 +112,34 @@ func CloneAny(value any) (any, error) {
 		// Because the Type part is not nil, `value == nil` evaluates to false.
 		// We use reflect to safely detect and handle typed nils without panicking.
 		rv := reflect.ValueOf(value)
+
+		// 1. THE GO INTERFACE NIL GOTCHA (Reference Types)
+		// When a typed nil (e.g., a nil map, slice, or pointer) is passed into an `any`
+		// interface, the interface itself is NOT nil. We use reflect to catch them.
 		switch rv.Kind() {
 		case reflect.Map, reflect.Slice, reflect.Ptr, reflect.Chan, reflect.Func, reflect.Interface:
 			if rv.IsNil() {
 				return nil, nil // Successfully caught the typed nil!
 			}
-		default:
 		}
 
-		// If it's not a typed nil, it's a custom type we don't know how to clone.
-		return nil, fmt.Errorf("doppel/util: unsupported type `%T` (if this is a custom struct inside an `any` payload, use dynamic.CloneAnyViaJSON instead)", value)
+		// 2. DEFINED PRIMITIVE TYPES (e.g., type StepStatus string)
+		// A type switch only matches exact types. It will not match a defined type
+		// against its underlying primitive (e.g., StepStatus won't match `case string:`).
+		// However, because defined primitives are still value types with no pointers,
+		// returning the interface value as-is is a mathematically sound deep copy!
+		switch rv.Kind() {
+		case reflect.String, reflect.Bool,
+			reflect.Int, reflect.Int8, reflect.Int16, reflect.Int32, reflect.Int64,
+			reflect.Uint, reflect.Uint8, reflect.Uint16, reflect.Uint32, reflect.Uint64, reflect.Uintptr,
+			reflect.Float32, reflect.Float64,
+			reflect.Complex64, reflect.Complex128:
+			return value, nil
+		}
+
+		// If it's a defined type based on a slice/map/ptr, or a custom struct, we can't safely
+		// deep copy it without full reflection traversal (which risks the slice backing-array gotcha).
+		return nil, fmt.Errorf("doppel/util: unsupported type `%T` (if this is a custom struct or defined container type inside an `any` payload, use util.CloneAnyViaJSON instead)", value)
 	}
 }
 
@@ -139,12 +157,12 @@ func CloneAnyViaJSON(value any) (any, error) {
 
 	b, err := json.Marshal(value)
 	if err != nil {
-		return nil, fmt.Errorf("doppel/dynamic: JSON marshal failed: %w", err)
+		return nil, fmt.Errorf("doppel/util: JSON marshal failed: %w", err)
 	}
 
 	var dst any
 	if err = json.Unmarshal(b, &dst); err != nil {
-		return nil, fmt.Errorf("doppel/dynamic: JSON unmarshal failed: %w", err)
+		return nil, fmt.Errorf("doppel/util: JSON unmarshal failed: %w", err)
 	}
 
 	return dst, nil
@@ -178,7 +196,7 @@ func cloneMapAny[K comparable](src map[K]any) (map[K]any, error) {
 	for k, val := range src {
 		copiedVal, err := CloneAny(val)
 		if err != nil {
-			return nil, fmt.Errorf("doppel/dynamic: map copy failed for key %v: %w", k, err)
+			return nil, fmt.Errorf("doppel/util: map copy failed for key %v: %w", k, err)
 		}
 		copied[k] = copiedVal
 	}
@@ -208,7 +226,7 @@ func cloneSliceAny(src []any) ([]any, error) {
 	for i, val := range src {
 		copiedVal, err := CloneAny(val)
 		if err != nil {
-			return nil, fmt.Errorf("doppel/dynamic: slice copy failed at index %d: %w", i, err)
+			return nil, fmt.Errorf("doppel/util: slice copy failed at index %d: %w", i, err)
 		}
 		copied[i] = copiedVal
 	}

@@ -34,6 +34,14 @@
       "nextLabel": "Struct Tags"
     },
     {
+      "file": "utils.md",
+      "title": "Utils",
+      "prev": "manual-helpers.md",
+      "prevLabel": "Manual Helpers",
+      "next": "struct-tags.md",
+      "nextLabel": "Struct Tags"
+    },
+    {
       "file": "struct-tags.md",
       "title": "Struct Tags",
       "prev": "manual-helpers.md",

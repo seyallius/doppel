@@ -117,7 +117,6 @@ When you run the code generator, it reads the struct tags and emits the
 appropriate `Clone()` method. See [Getting Started#Code Generator](getting-started.md#code-generator-doppelgen)
 how to run `doppelgen`.
 
-
 <!-- Navigation (AUTO-GENERATED - DO NOT EDIT) -->
 
 ---

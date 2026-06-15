@@ -1,0 +1,206 @@
+// Package util. any.go - <description of what this any.go is going to achieve.>
+package util
+
+import (
+	"encoding/json"
+	"fmt"
+	"time"
+)
+
+// -------------------------------------------- Public API ------------------------------------------ //
+
+// CloneAny creates a deep copy of an untyped (any) value using explicit runtime type switches.
+//
+// This is designed to be used as a drop-in implementation for doppelgen's
+// convention-based //todo stubs (e.g., CloneEntityFieldNameVal) when dealing with
+// schemaless JSON payloads (map[string]any).
+//
+// Performance: Very fast. It uses zero reflection, relying only on Go's type switch.
+//
+// Limitations:
+//   - Fails on custom structs hidden inside the `any` interface.
+//   - Fails on deeply nested combinations not explicitly handled (e.g., map[string][]CustomStruct).
+//
+// If your `any` payload contains custom structs, use CloneAnyViaJSON instead.
+func CloneAny(value any) (any, error) {
+	if value == nil {
+		return nil, nil
+	}
+
+	switch v := value.(type) {
+	// === Primitives & Time ===
+	case string, int, int8, int16, int32, int64,
+		uint, uint8, uint16, uint32, uint64,
+		float32, float64, bool, complex64, complex128, uintptr,
+		time.Time, time.Duration:
+		return v, nil
+
+	// === Maps ===
+	case map[string]any:
+		return cloneMapAny(v)
+	case map[int]any:
+		return cloneMapAny(v)
+	case map[string]string:
+		return cloneMapPrimitive(v), nil
+	case map[string]int:
+		return cloneMapPrimitive(v), nil
+	case map[string]bool:
+		return cloneMapPrimitive(v), nil
+	case map[string]float64:
+		return cloneMapPrimitive(v), nil
+
+	// === Slices ===
+	case []any:
+		return cloneSliceAny(v)
+	case []string:
+		return clonePrimitiveSlice(v), nil
+	case []int:
+		return clonePrimitiveSlice(v), nil
+	case []int8:
+		return clonePrimitiveSlice(v), nil
+	case []int16:
+		return clonePrimitiveSlice(v), nil
+	case []int32:
+		return clonePrimitiveSlice(v), nil
+	case []int64:
+		return clonePrimitiveSlice(v), nil
+	case []uint:
+		return clonePrimitiveSlice(v), nil
+	case []uint8:
+		return clonePrimitiveSlice(v), nil
+	case []uint16:
+		return clonePrimitiveSlice(v), nil
+	case []uint32:
+		return clonePrimitiveSlice(v), nil
+	case []uint64:
+		return clonePrimitiveSlice(v), nil
+	case []float32:
+		return clonePrimitiveSlice(v), nil
+	case []float64:
+		return clonePrimitiveSlice(v), nil
+	case []bool:
+		return clonePrimitiveSlice(v), nil
+	case []complex64:
+		return clonePrimitiveSlice(v), nil
+	case []complex128:
+		return clonePrimitiveSlice(v), nil
+	case []time.Time:
+		return clonePrimitiveSlice(v), nil
+	case []time.Duration:
+		return clonePrimitiveSlice(v), nil
+
+	// === Pointers to Primitives ===
+	case *string:
+		return clonePtr(v), nil
+	case *int:
+		return clonePtr(v), nil
+	case *bool:
+		return clonePtr(v), nil
+	case *float64:
+		return clonePtr(v), nil
+	case *time.Time:
+		return clonePtr(v), nil
+
+	default:
+		return nil, fmt.Errorf("doppel/util: unsupported type %T (if this is a custom struct inside an `any` payload, use util.CloneAnyViaJSON instead)", v)
+	}
+}
+
+// CloneAnyViaJSON creates a deep copy of an untyped (any) value by marshaling it to JSON and unmarshaling it back.
+//
+// This is the "nuclear option" for schemaless JSON payloads that contain custom structs
+// or complex nested types that CloneAny's type switch cannot handle.
+//
+// Performance: Slow. It allocates byte buffers and relies on encoding/json.
+// Use this only when CloneAny returns an error and you absolutely must deep copy the payload.
+func CloneAnyViaJSON(value any) (any, error) {
+	if value == nil {
+		return nil, nil
+	}
+
+	b, err := json.Marshal(value)
+	if err != nil {
+		return nil, fmt.Errorf("doppel/dynamic: JSON marshal failed: %w", err)
+	}
+
+	var dst any
+	if err = json.Unmarshal(b, &dst); err != nil {
+		return nil, fmt.Errorf("doppel/dynamic: JSON unmarshal failed: %w", err)
+	}
+
+	return dst, nil
+}
+
+// ------------------------------------------- Internal Helpers ------------------------------------- //
+
+// clonePrimitiveSlice creates an independent deep copy of a slice of primitive/value types.
+//
+// THE GO SLICE GOTCHA:
+// In Go, a slice is a small struct (the "header") containing a pointer to a backing array,
+// a length, and a capacity. Simple assignment copies the header, meaning both slices
+// share the exact same underlying array. Mutating elements via index (e.g., src[0] = "x")
+// will affect both slices. To achieve a true deep copy, we must allocate a new backing
+// array using make() and copy the elements over.
+func clonePrimitiveSlice[T any](src []T) []T {
+	if src == nil {
+		return nil
+	}
+	dst := make([]T, len(src))
+	copy(dst, src)
+	return dst
+}
+
+// cloneMapAny handles the recursive cloning of maps with 'any' values.
+func cloneMapAny[K comparable](src map[K]any) (map[K]any, error) {
+	if src == nil {
+		return nil, nil
+	}
+	copied := make(map[K]any, len(src))
+	for k, val := range src {
+		copiedVal, err := CloneAny(val)
+		if err != nil {
+			return nil, fmt.Errorf("doppel/dynamic: map copy failed for key %v: %w", k, err)
+		}
+		copied[k] = copiedVal
+	}
+	return copied, nil
+}
+
+// cloneMapPrimitive handles shallow copying of maps with primitive values.
+// Unlike slices, maps are true reference types. Iterating and assigning to a new map
+// naturally creates an independent copy of the map structure.
+func cloneMapPrimitive[K comparable, V any](src map[K]V) map[K]V {
+	if src == nil {
+		return nil
+	}
+	copied := make(map[K]V, len(src))
+	for k, val := range src {
+		copied[k] = val
+	}
+	return copied
+}
+
+// cloneSliceAny handles the recursive cloning of slices with 'any' elements.
+func cloneSliceAny(src []any) ([]any, error) {
+	if src == nil {
+		return nil, nil
+	}
+	copied := make([]any, len(src))
+	for i, val := range src {
+		copiedVal, err := CloneAny(val)
+		if err != nil {
+			return nil, fmt.Errorf("doppel/dynamic: slice copy failed at index %d: %w", i, err)
+		}
+		copied[i] = copiedVal
+	}
+	return copied, nil
+}
+
+// clonePtr is a generic helper to dereference and re-pointer a primitive pointer.
+func clonePtr[T any](src *T) *T {
+	if src == nil {
+		return nil
+	}
+	copied := *src
+	return &copied
+}

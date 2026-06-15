@@ -219,6 +219,20 @@ for primitive types.
 Returns `src` unchanged without an error return. Useful when callers need an
 infallible `func(T) T` signature.
 
+## Package `util`
+
+> `import "github.com/seyallius/doppel/util"`
+
+### Functions
+
+#### `func CloneAny(value any) (any, error)`
+
+Creates a deep copy of an untyped (`any`) value using explicit runtime type switches. Fast, but fails on custom structs.
+
+#### `func CloneAnyViaJSON(value any) (any, error)`
+
+Creates a deep copy via JSON round-trip. Slow, and coerces structs to `map[string]any` and numbers to `float64`.
+
 <!-- Navigation (AUTO-GENERATED - DO NOT EDIT) -->
 
 ---

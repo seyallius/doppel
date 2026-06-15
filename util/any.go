@@ -137,6 +137,18 @@ func CloneAny(value any) (any, error) {
 			return value, nil
 		}
 
+		// 3. REFLECTION FALLBACK FOR DEFINED MAPS AND SLICES
+		// If the user passes a map or slice of a defined type (e.g., map[StepMetadataKey]any),
+		// it bypasses the fast-path type switch. We use reflection to iterate and clone elements,
+		// recursively calling CloneAny to handle the values safely. This avoids the "shared backing
+		// array" gotcha because reflect.MakeSlice/MakeMap allocates entirely new memory.
+		switch rv.Kind() {
+		case reflect.Map:
+			return cloneMapReflect(rv)
+		case reflect.Slice:
+			return cloneSliceReflect(rv)
+		}
+
 		// If it's a defined type based on a slice/map/ptr, or a custom struct, we can't safely
 		// deep copy it without full reflection traversal (which risks the slice backing-array gotcha).
 		return nil, fmt.Errorf("doppel/util: unsupported type `%T` (if this is a custom struct or defined container type inside an `any` payload, use util.CloneAnyViaJSON instead)", value)
@@ -240,4 +252,65 @@ func clonePtr[T any](src *T) *T {
 	}
 	copied := *src
 	return &copied
+}
+
+// cloneMapReflect uses reflection to deep copy a map of any defined or builtin type.
+// This serves as the fallback for maps that don't match the fast-path type switch
+// (e.g., map[StepMetadataKey]any where StepMetadataKey is a defined type).
+func cloneMapReflect(rv reflect.Value) (any, error) {
+	if rv.IsNil() {
+		return nil, nil
+	}
+	newMap := reflect.MakeMapWithSize(rv.Type(), rv.Len())
+	iter := rv.MapRange()
+	for iter.Next() {
+		k := iter.Key()
+		v := iter.Value()
+
+		clonedVal, err := CloneAny(v.Interface())
+		if err != nil {
+			return nil, fmt.Errorf("doppel/util: map copy failed for key %v: %w", k.Interface(), err)
+		}
+
+		clonedRV := reflect.ValueOf(clonedVal)
+		if clonedVal == nil {
+			clonedRV = reflect.Zero(rv.Type().Elem())
+		} else if !clonedRV.Type().AssignableTo(rv.Type().Elem()) {
+			if clonedRV.Type().ConvertibleTo(rv.Type().Elem()) {
+				clonedRV = clonedRV.Convert(rv.Type().Elem())
+			} else {
+				return nil, fmt.Errorf("doppel/util: cannot assign cloned value of type %T to map value type %v", clonedVal, rv.Type().Elem())
+			}
+		}
+		newMap.SetMapIndex(k, clonedRV)
+	}
+	return newMap.Interface(), nil
+}
+
+// cloneSliceReflect uses reflection to deep copy a slice of any defined or builtin type.
+func cloneSliceReflect(rv reflect.Value) (any, error) {
+	if rv.IsNil() {
+		return nil, nil
+	}
+	newSlice := reflect.MakeSlice(rv.Type(), rv.Len(), rv.Cap())
+	for i := 0; i < rv.Len(); i++ {
+		v := rv.Index(i)
+		clonedVal, err := CloneAny(v.Interface())
+		if err != nil {
+			return nil, fmt.Errorf("doppel/util: slice copy failed at index %d: %w", i, err)
+		}
+
+		clonedRV := reflect.ValueOf(clonedVal)
+		if clonedVal == nil {
+			clonedRV = reflect.Zero(rv.Type().Elem())
+		} else if !clonedRV.Type().AssignableTo(rv.Type().Elem()) {
+			if clonedRV.Type().ConvertibleTo(rv.Type().Elem()) {
+				clonedRV = clonedRV.Convert(rv.Type().Elem())
+			} else {
+				return nil, fmt.Errorf("doppel/util: cannot assign cloned value of type %T to slice elem type %v", clonedVal, rv.Type().Elem())
+			}
+		}
+		newSlice.Index(i).Set(clonedRV)
+	}
+	return newSlice.Interface(), nil
 }

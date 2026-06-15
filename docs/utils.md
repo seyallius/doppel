@@ -41,7 +41,7 @@ The "nuclear option". Creates a deep copy by marshaling the value to JSON and un
 `CloneAny` fails because your payload contains custom structs.
 
 - **Performance:** Slow (allocates byte buffers, relies on `encoding/json`).
-  > `CloneAny` is ~5-7x faster than the JSON round-trip because it avoids allocating byte buffers and relies on
+  > `CloneAny` is ~4.2x faster than the JSON round-trip because it avoids allocating byte buffers and relies on
   zero-reflection type switches. See `BenchmarkCloneAny_MapStringAny` vs `BenchmarkCloneAnyViaJSON_MapStringAny` in
   [util/any_bench_test.go](../util/any_bench_test.go) for exact measurements on your machine.
 - **⚠️ Type Coercion Gotcha:** Because `encoding/json` unmarshals into `any`, **custom structs will be coerced

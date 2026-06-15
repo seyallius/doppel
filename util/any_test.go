@@ -24,6 +24,8 @@ type unmarshalableStruct struct {
 	Ch   chan int
 }
 
+type stepStatus string
+
 // -------------------------------------------- Tests ------------------------------------------ //
 
 // TestCloneAny_Nil verifies that nil inputs return nil without errors.
@@ -216,7 +218,6 @@ func TestCloneAny_DefinedPrimitive(t *testing.T) {
 
 	// stepStatus is a defined type, not a type alias.
 	// It will bypass `case string:` and hit the reflect.Kind() fallback.
-	type stepStatus string
 	var x any = stepStatus("active")
 
 	got, err := util.CloneAny(x)
@@ -226,6 +227,30 @@ func TestCloneAny_DefinedPrimitive(t *testing.T) {
 	// Verify the exact type is preserved
 	_, ok := got.(stepStatus)
 	require.True(t, ok, "expected defined type stepStatus to be preserved")
+}
+
+func TestCloneAny_DefinedMapKey(t *testing.T) {
+	t.Parallel()
+
+	src := map[stepStatus]any{
+		"step1": "active",
+		"step2": 42,
+		"step3": map[string]any{"nested": true},
+	}
+
+	got, err := util.CloneAny(src)
+	require.NoError(t, err)
+
+	clonedMap, ok := got.(map[stepStatus]any)
+	require.True(t, ok, "expected map[stepStatus]any, got %T", got)
+
+	// Verify independence
+	src["step1"] = "mutated"
+	require.Equal(t, "active", clonedMap["step1"])
+
+	// Verify nested map independence
+	src["step3"].(map[string]any)["nested"] = false
+	require.Equal(t, true, clonedMap["step3"].(map[string]any)["nested"])
 }
 
 // TestCloneAnyViaJSON_CustomStruct verifies the JSON round-trip fallback.

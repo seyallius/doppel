@@ -260,7 +260,7 @@ func resolveTypeCategoryWithContext(fi *types.FieldInfo) {
 	}
 
 	// ── Primitive value types ─────────────────────────────────────────────
-	if isBuiltinPrimitive(t) {
+	if isBuiltinPrimitive(t) || isSafeValueType(t) {
 		fi.TypeCategory = types.CatPrimitive
 		return
 	}

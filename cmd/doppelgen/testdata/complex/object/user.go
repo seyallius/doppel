@@ -2,8 +2,12 @@ package object
 
 import (
 	"complex/object/auth"
+	"fmt"
 
+	"github.com/go-webauthn/webauthn/protocol"
 	"github.com/go-webauthn/webauthn/webauthn"
+	"github.com/seyallius/doppel/manual"
+	"github.com/seyallius/doppel/util"
 )
 
 type User struct {
@@ -284,4 +288,58 @@ type FaceId struct {
 type ConsentRecord struct {
 	Application   string
 	GrantedScopes []string
+}
+
+func CloneUserWebauthnCredentialsElem(src webauthn.Credential) (webauthn.Credential, error) {
+	clonedID, err := manual.CloneSlice(src.ID, manual.Identity[byte])
+	if err != nil {
+		return webauthn.Credential{}, err
+	}
+
+	clonedPublicKey, err := manual.CloneSlice(src.PublicKey, manual.Identity[byte])
+	if err != nil {
+		return webauthn.Credential{}, err
+	}
+
+	clonedTransport, err := manual.CloneSlice(src.Transport, manual.Identity[protocol.AuthenticatorTransport])
+	if err != nil {
+		return webauthn.Credential{}, err
+	}
+
+	clonedFlags := webauthn.CredentialFlags{
+		UserPresent:    src.Flags.UserPresent,
+		UserVerified:   src.Flags.UserVerified,
+		BackupEligible: src.Flags.BackupEligible,
+		BackupState:    src.Flags.BackupState,
+	}
+
+	clonedAAGUID, err := manual.CloneSlice(src.Authenticator.AAGUID, manual.Identity[byte])
+	if err != nil {
+		return webauthn.Credential{}, err
+	}
+
+	clonedAuthenticator := webauthn.Authenticator{
+		AAGUID:       clonedAAGUID,
+		SignCount:    src.Authenticator.SignCount,
+		CloneWarning: src.Authenticator.CloneWarning,
+		Attachment:   src.Authenticator.Attachment,
+	}
+
+	return webauthn.Credential{
+		ID:              clonedID,
+		PublicKey:       clonedPublicKey,
+		AttestationType: src.AttestationType,
+		Transport:       clonedTransport,
+		Flags:           clonedFlags,
+		Authenticator:   clonedAuthenticator,
+	}, nil
+}
+
+func CloneUserMetadataVal(src any) (any, error) {
+	metadata, ok := src.(map[string]any)
+	if !ok {
+		return nil, fmt.Errorf("expected map[string]any, got %T", src)
+	}
+
+	return util.CloneAny(metadata)
 }

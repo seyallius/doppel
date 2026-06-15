@@ -423,7 +423,7 @@ func resolveTypeCategory(fi *types.FieldInfo) {
 	}
 
 	// Primitive or struct
-	if isBuiltinPrimitive(t) {
+	if isBuiltinPrimitive(t) || isSafeValueType(t) {
 		fi.TypeCategory = types.CatPrimitive
 		return
 	}
@@ -584,6 +584,19 @@ func isBuiltinPrimitive(t string) bool {
 		"int16", "int32", "int64", "rune", "string",
 		"uint", "uint8", "uint16", "uint32", "uint64",
 		"uintptr":
+		return true
+	default:
+		return false
+	}
+}
+
+// isSafeValueType reports whether a cross-package type is an immutable value type
+// that can be safely copied via simple assignment, just like a builtin primitive.
+// This prevents the generator from creating unnecessary convention-function stubs
+// for common standard library and popular third-party value types.
+func isSafeValueType(t string) bool {
+	switch t {
+	case "time.Time", "time.Duration", "net.IP", "net.IPNet", "url.URL", "uuid.UUID", "decimal.Decimal":
 		return true
 	default:
 		return false

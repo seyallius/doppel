@@ -141,7 +141,7 @@ func resolveTypeCategoryWithAliases(fi *types.FieldInfo, aliases primitiveAliasM
 	}
 
 	// ── Builtin primitive value types ─────────────────────────────────────
-	if isBuiltinPrimitive(t) {
+	if isBuiltinPrimitive(t) || isSafeValueType(t) {
 		fi.TypeCategory = types.CatPrimitive
 		return
 	}

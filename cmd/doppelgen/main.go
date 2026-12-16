@@ -13,6 +13,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
 
 	"github.com/seyallius/doppel/cmd/doppelgen/internal/emitter"
@@ -115,6 +116,12 @@ func run(cfg *types.GeneratorConfig) error {
 		return fmt.Errorf("resolve cross-package dependencies: %w", err)
 	}
 
+	// Headers name the source relative to the module root, so output doesn't depend on the machine.
+	for _, info := range filtered {
+		info.Source = relSourcePath(moduleRoot, info.File)
+	}
+	regen := regenCommand(cfg, moduleRoot)
+
 	// ── Step 6: Generate Clone() methods ──────────────────────────────────
 	for _, typeName := range sortedKeys {
 		info := filtered[typeName]
@@ -154,7 +161,7 @@ func run(cfg *types.GeneratorConfig) error {
 			_, _ = fmt.Fprintf(os.Stdout, "  ✓ %s\n", fileName)
 
 			// Generate companion test file.
-			testCode, testErr := emitter.GenerateTest(info)
+			testCode, testErr := emitter.GenerateTest(info, cfg.Tag, regen)
 			if testErr != nil {
 				_, _ = fmt.Fprintf(os.Stderr, "  ⚠ generate test for %s: %v\n", typeName, testErr)
 			} else {
@@ -192,6 +199,77 @@ func determineOutputDirectory(cfg *types.GeneratorConfig, info *types.StructInfo
 	}
 	// Fallback (should rarely happen if parser populates info.File correctly)
 	return "."
+}
+
+// relSourcePath returns file relative to moduleRoot with forward slashes, or only the file
+// name when it is not under moduleRoot.
+func relSourcePath(moduleRoot, file string) string {
+	if moduleRoot != "" {
+		if rel, err := filepath.Rel(moduleRoot, file); err == nil && !strings.HasPrefix(rel, "..") {
+			return filepath.ToSlash(rel)
+		}
+	}
+	return filepath.Base(file)
+}
+
+// regenCommand returns the command that reproduces this run, for the generated tests to print
+// when the struct has gone stale. Under go generate it is the //go:generate line that ran
+// doppelgen, word for word; otherwise it is doppelgen with this run's flags. Either way it is
+// prefixed with the directory, relative to the module root, it has to run from.
+func regenCommand(cfg *types.GeneratorConfig, moduleRoot string) string {
+	cmd := goGenerateDirective()
+	if cmd == "" {
+		args := []string{"doppelgen"}
+		if len(cfg.TypeNames) > 0 {
+			args = append(args, "--type="+strings.Join(cfg.TypeNames, ","))
+		}
+		for _, pkg := range cfg.Packages {
+			args = append(args, "--package="+pkg)
+		}
+		if cfg.Output != "" {
+			args = append(args, "--output="+cfg.Output)
+		}
+		if cfg.Tag != "" && cfg.Tag != "doppel" {
+			args = append(args, "--tag="+cfg.Tag)
+		}
+		if cfg.ModuleRoot != "" {
+			args = append(args, "--module-root="+cfg.ModuleRoot)
+		}
+		cmd = strings.Join(args, " ")
+	}
+
+	wd, err := os.Getwd()
+	if err != nil || moduleRoot == "" {
+		return cmd
+	}
+	rel, err := filepath.Rel(moduleRoot, wd)
+	if err != nil || rel == "." || strings.HasPrefix(rel, "..") {
+		return cmd
+	}
+	return "cd " + filepath.ToSlash(rel) + " && " + cmd
+}
+
+// goGenerateDirective returns the command of the //go:generate line that is running
+// doppelgen, read from $GOFILE at $GOLINE (go generate sets both and runs in the file's
+// directory), or "" when doppelgen was not started by go generate.
+func goGenerateDirective() string {
+	line, err := strconv.Atoi(os.Getenv("GOLINE"))
+	if err != nil || os.Getenv("GOFILE") == "" {
+		return ""
+	}
+	src, err := os.ReadFile(os.Getenv("GOFILE"))
+	if err != nil {
+		return ""
+	}
+	lines := strings.Split(string(src), "\n")
+	if line < 1 || line > len(lines) {
+		return ""
+	}
+	cmd, ok := strings.CutPrefix(strings.TrimSpace(lines[line-1]), "//go:generate ")
+	if !ok {
+		return ""
+	}
+	return strings.TrimSpace(cmd)
 }
 
 // plainTypeName strips the "pkg." prefix from a cross-package qualified key

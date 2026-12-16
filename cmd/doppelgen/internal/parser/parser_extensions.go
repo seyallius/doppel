@@ -10,6 +10,7 @@ import (
 	"go/ast"
 	"go/parser"
 	"go/token"
+	gotypes "go/types"
 	"strings"
 
 	"github.com/seyallius/doppel/cmd/doppelgen/internal/types"
@@ -80,6 +81,24 @@ func buildFileImports(file *ast.File) map[string]string {
 	}
 
 	return result
+}
+
+// fileImportSpecs returns the file's imports with their explicit aliases, leaving out
+// blank and dot imports. Generated tests import them so field types like ap.Config resolve
+// even under an alias goimports could not guess; goimports then drops the unused ones.
+func fileImportSpecs(file *ast.File) []types.ImportSpec {
+	var specs []types.ImportSpec
+	for _, imp := range file.Imports {
+		spec := types.ImportSpec{Path: strings.Trim(imp.Path.Value, `"`)}
+		if imp.Name != nil {
+			if imp.Name.Name == "_" || imp.Name.Name == "." {
+				continue
+			}
+			spec.Alias = imp.Name.Name
+		}
+		specs = append(specs, spec)
+	}
+	return specs
 }
 
 // resolveImportInfo inspects an AST type expression for a SelectorExpr pattern
@@ -191,6 +210,7 @@ func parseFieldWithResolver(
 		fi := types.FieldInfo{
 			Name:      name.Name,
 			Type:      typeStr,
+			TypeExpr:  gotypes.ExprString(field.Type),
 			Tag:       tagValue,
 			Doc:       doc,
 			File:      filePath,
@@ -374,6 +394,7 @@ func parseASTFilesWithResolver(
 				structInfo := &types.StructInfo{
 					Name:    typeName,
 					File:    filePath,
+					Imports: fileImportSpecs(file),
 					Package: result.Package,
 					Doc:     doc,
 					Fields:  []types.FieldInfo{},

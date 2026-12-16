@@ -10,6 +10,7 @@ import "github.com/seyallius/doppel/core"
 type FieldInfo struct {
 	Name                      string            // field name (e.g., "Tags")
 	Type                      string            // Go type expression (e.g., "[]string", "*Address", "pkgB.Address")
+	TypeExpr                  string            // Type exactly as written in the source (Type is lossy: "unknown" for generics, funcs, chans)
 	Tag                       string            // raw tag value (e.g., "deep", "shallow", "-", "")
 	Doc                       string            // line comment or doc comment on the field
 	File                      string            // source file where the field was declared
@@ -57,13 +58,15 @@ const (
 
 // StructInfo describes a struct type eligible for Clone() generation, including metadata, fields, and skip status.
 type StructInfo struct {
-	Name       string      // type name (e.g., "User")
-	File       string      // source file path
-	Package    string      // package name
-	Doc        string      // doc comment on the struct
-	Fields     []FieldInfo // ordered field list
-	Skip       bool        // true if generation should be skipped
-	SkipReason string      // reason for skipping (e.g., "has existing Clone()", "doppel:skip-gen comment")
+	Name       string       // type name (e.g., "User")
+	File       string       // source file path
+	Source     string       // source path for the generated "// Source:" header, relative to the module root
+	Imports    []ImportSpec // imports of the source file, so generated tests can name the field types
+	Package    string       // package name
+	Doc        string       // doc comment on the struct
+	Fields     []FieldInfo  // ordered field list
+	Skip       bool         // true if generation should be skipped
+	SkipReason string       // reason for skipping (e.g., "has existing Clone()", "doppel:skip-gen comment")
 }
 
 // TypeInfo maps type names to their StructInfo, used during parsing and dependency resolution.

@@ -106,6 +106,19 @@ boilerplate from Step 2.
 
 ### Installation
 
+Install it as a tool of your module, pinned to a version (Go 1.24+):
+
+```bash
+go get -tool github.com/seyallius/doppel/cmd/doppelgen@v1.4.0
+```
+
+`go mod tidy` then keeps the generator's dependencies in `go.sum`. With a plain
+`go run github.com/seyallius/doppel/cmd/doppelgen` directive it drops them, since a
+`go:generate` comment is not an import, and `go generate` fails with
+`missing go.sum entry`.
+
+To run `doppelgen` outside a module, install the binary instead:
+
 ```bash
 go install github.com/seyallius/doppel/cmd/doppelgen@latest
 ```
@@ -129,7 +142,7 @@ doppelgen --type=User --preview
 Add a directive to any Go file in your package:
 
 ```go
-//go:generate go run github.com/seyallius/doppel/cmd/doppelgen --type=User
+//go:generate go tool doppelgen --type=User
 ```
 
 Then run:
@@ -155,13 +168,15 @@ generated `Clone()` method with the following checks:
 | `TestT_Clone_SkipFields`           | Skip-tagged fields receive their zero value in the clone.           |
 | `TestT_Clone_ShallowFields`        | Shallow-tagged containers share the same reference as the original. |
 | `TestT_Clone_EmptyFields`          | Empty-tagged containers are non-nil but have length zero.           |
+| `TestT_Clone_FieldsUpToDate`       | The struct's fields still match the ones `Clone()` was generated for; on a mismatch it lists the fields added, removed or changed and prints the regenerate command. |
+| `TestT_Clone_CopiesEveryField`     | A value with every exported field non-zero clones with no field left zero (skip and empty fields exempt). |
 
 Not all sub-tests are generated for every struct — only the ones relevant
 to the fields and directives present. For example, a struct with no skip
 fields will not get a `SkipFields` test.
 
 Structs that use the `clone` directive (convention-based functions) receive
-a placeholder test instead, since the convention functions must be provided
+`FieldsUpToDate` and a placeholder test instead of the others, since the convention functions must be provided
 by the user before `Clone()` can be called. The placeholder includes a
 `t.Skip()` call and comments listing the expected function signatures.
 

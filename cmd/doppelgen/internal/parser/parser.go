@@ -9,6 +9,7 @@ import (
 	"go/ast"
 	"go/parser"
 	"go/token"
+	gotypes "go/types"
 	"sort"
 	"strings"
 	"unicode"
@@ -172,6 +173,7 @@ func parseASTFiles(fset *token.FileSet, files []*ast.File, tagKey string) (*Pars
 				structInfo := &types.StructInfo{
 					Name:    typeName,
 					File:    filePath,
+					Imports: fileImportSpecs(file),
 					Package: result.Package,
 					Doc:     doc,
 					Fields:  []types.FieldInfo{},
@@ -373,6 +375,7 @@ func parseField(field *ast.Field, structName string, filePath string, tagKey str
 		fi := types.FieldInfo{
 			Name:      name.Name,
 			Type:      typeStr,
+			TypeExpr:  gotypes.ExprString(field.Type),
 			Tag:       tagValue,
 			Doc:       doc,
 			File:      filePath,

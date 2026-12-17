@@ -55,7 +55,11 @@ func ParsePackageWithResolver(dir string, tagKey string, resolver *TypeResolver)
 //   - Explicit alias:  import foo "github.com/bar/foo"  → {"foo": "github.com/bar/foo"}
 //   - No alias:        import "github.com/bar/baz"       → {"baz": "github.com/bar/baz"}
 //   - Blank/dot:       import _ "..." / import . "..."   → skipped
-func buildFileImports(file *ast.File) map[string]string {
+//
+// For a project package imported without alias, the name is the package clause of its files
+// when the resolver can read them, since the directory may be named otherwise
+// (pipeline/types holding package pipelineTypes).
+func buildFileImports(file *ast.File, resolver *TypeResolver) map[string]string {
 	result := make(map[string]string, len(file.Imports))
 
 	for _, imp := range file.Imports {
@@ -76,6 +80,11 @@ func buildFileImports(file *ast.File) map[string]string {
 			// Default: last path segment (e.g. "github.com/foo/bar/baz" → "baz").
 			parts := strings.Split(path, "/")
 			alias := parts[len(parts)-1]
+			if resolver != nil {
+				if pkgName, _ := resolver.namedTypes(path); pkgName != "" {
+					alias = pkgName
+				}
+			}
 			result[alias] = path
 		}
 	}
@@ -83,17 +92,30 @@ func buildFileImports(file *ast.File) map[string]string {
 	return result
 }
 
-// fileImportSpecs returns the file's imports with their explicit aliases, leaving out
-// blank and dot imports. Generated tests import them so field types like ap.Config resolve
-// even under an alias goimports could not guess; goimports then drops the unused ones.
-func fileImportSpecs(file *ast.File) []types.ImportSpec {
+// fileImportSpecs returns the file's imports, leaving out blank and dot imports. Generated
+// files import them so field types like ap.Config resolve without goimports having to guess.
+// Alias is the name the file uses for the package whenever goimports could not infer it from
+// the path: an explicit alias, or the package clause of a project package whose directory is
+// named otherwise (pipeline/types holding package pipelineTypes). goimports drops the unused.
+func fileImportSpecs(file *ast.File, resolver *TypeResolver) []types.ImportSpec {
 	var specs []types.ImportSpec
 	for _, imp := range file.Imports {
-		spec := types.ImportSpec{Path: strings.Trim(imp.Path.Value, `"`)}
-		if imp.Name != nil {
-			if imp.Name.Name == "_" || imp.Name.Name == "." {
-				continue
+		path := strings.Trim(imp.Path.Value, `"`)
+		name := path[strings.LastIndex(path, "/")+1:]
+		if resolver != nil {
+			if pkgName, _ := resolver.namedTypes(path); pkgName != "" {
+				name = pkgName
 			}
+		}
+		spec := types.ImportSpec{Path: path}
+		switch {
+		case imp.Name == nil:
+			if name != path[strings.LastIndex(path, "/")+1:] {
+				spec.Alias = name
+			}
+		case imp.Name.Name == "_" || imp.Name.Name == ".":
+			continue
+		case imp.Name.Name != name:
 			spec.Alias = imp.Name.Name
 		}
 		specs = append(specs, spec)
@@ -279,6 +301,12 @@ func resolveTypeCategoryWithContext(fi *types.FieldInfo) {
 		return
 	}
 
+	// "any" is the empty interface, not a struct named any.
+	if t == "any" {
+		fi.TypeCategory = types.CatInterface
+		return
+	}
+
 	// ── Primitive value types ─────────────────────────────────────────────
 	if isBuiltinPrimitive(t) || isSafeValueType(t) {
 		fi.TypeCategory = types.CatPrimitive
@@ -353,6 +381,7 @@ func parseASTFilesWithResolver(
 	result.FileCount = len(files)
 
 	primitiveAliases := collectPrimitiveAliases(files)
+	localNamed := collectNamedTypes(files)
 
 	// Collect all method declarations to detect existing Clone() methods.
 	existingCloneTypes := collectExistingCloneMethods(files)
@@ -394,7 +423,7 @@ func parseASTFilesWithResolver(
 				structInfo := &types.StructInfo{
 					Name:    typeName,
 					File:    filePath,
-					Imports: fileImportSpecs(file),
+					Imports: fileImportSpecs(file, resolver),
 					Package: result.Package,
 					Doc:     doc,
 					Fields:  []types.FieldInfo{},
@@ -426,11 +455,13 @@ func parseASTFilesWithResolver(
 				}
 
 				// Parse fields.
+				named, aliases := fileNamedTypes(localNamed, primitiveAliases, file, resolver)
 				for _, field := range structType.Fields.List {
-					fileImports := buildFileImports(file)
+					fileImports := buildFileImports(file, resolver)
 					fieldInfos := parseFieldWithResolver(field, typeName, filePath, tagKey, fileImports, resolver)
 					for i := range fieldInfos {
-						resolveTypeCategoryWithAliases(&fieldInfos[i], primitiveAliases)
+						resolveTypeCategoryWithAliases(&fieldInfos[i], aliases)
+						refineNamedType(&fieldInfos[i], named, aliases)
 					}
 					structInfo.Fields = append(structInfo.Fields, fieldInfos...)
 				}

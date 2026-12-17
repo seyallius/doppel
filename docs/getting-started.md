@@ -109,7 +109,7 @@ boilerplate from Step 2.
 Install it as a tool of your module, pinned to a version (Go 1.24+):
 
 ```bash
-go get -tool github.com/seyallius/doppel/cmd/doppelgen@v1.4.0
+go get -tool github.com/seyallius/doppel/cmd/doppelgen@v1.4.1
 ```
 
 `go mod tidy` then keeps the generator's dependencies in `go.sum`. With a plain
@@ -144,6 +144,14 @@ Add a directive to any Go file in your package:
 ```go
 //go:generate go tool doppelgen --type=User
 ```
+
+`go generate` runs the command in the directory of the file that holds the
+directive, so leave `--package` out when the directive sits in the package being
+generated: that package is already the working directory. A relative `--package`
+is resolved against the working directory, so `--package=./object` in a file of
+package `object` points at `object/object` and fails. To generate a different
+package from a directive, give its path relative to the directive's file, as
+[cmd/doppelgen/main.go](https://github.com/seyallius/doppel/blob/main/cmd/doppelgen/main.go) does.
 
 Then run:
 
@@ -191,7 +199,7 @@ go test ./...
 | Flag            | Description                                                                   | Default                |
 |-----------------|-------------------------------------------------------------------------------|------------------------|
 | `-t, --type`    | Comma-separated list of type names to generate                                | *(all tagged structs)* |
-| `-p, --package` | Target package directory (can be specified multiple times for multi-package)  | `.`                    |
+| `-p, --package` | Target package directory, relative to the working directory (can be specified multiple times; omit it in `//go:generate`) | `.` |
 | `-o, --output`  | Output directory for generated files (locked when using multiple `--package`) | *(package directory)*  |
 | `--preview`     | Print generated code to stdout without writing files                          | `false`                |
 | `--tag`         | Struct tag key to look for                                                    | `"doppel"`             |

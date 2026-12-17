@@ -54,12 +54,6 @@ func GenerateTest(structInfo *types.StructInfo, tagKey, regen string) (string, e
 	e.emitImports(structInfo)
 	e.emitBlankLine()
 
-	// Emit the ptr helper if there are pointer-to-primitive fields.
-	if e.hasPtrPrimitiveFields(structInfo) {
-		e.emitPtrHelper()
-		e.emitBlankLine()
-	}
-
 	// 0. Stale-clone guard: the struct's fields must match the ones Clone() was generated for.
 	e.emitFieldsUpToDateTest(structInfo, tagKey, regen)
 	e.emitBlankLine()
@@ -162,15 +156,6 @@ func (e *testEmitter) emitImports(info *types.StructInfo) {
 
 	e.indent--
 	e.emitRaw(")")
-}
-
-// -------------------------------------------- ptr Helper --------------------------------------------
-
-// emitPtrHelper emits a generic pointer constructor used in tests:
-//
-//	func ptr[T any](v T) *T { return &v }
-func (e *testEmitter) emitPtrHelper() {
-	e.emitRaw("func ptr[T any](v T) *T { return &v }")
 }
 
 // -------------------------------------------- Nil Test --------------------------------------------
@@ -305,6 +290,11 @@ func (e *testEmitter) emitCopiesEveryFieldTest(info *types.StructInfo, tagKey, r
 	e.indent++
 	e.emitRaw("t.Parallel()")
 	e.emitBlankLine()
+	for _, field := range info.Fields {
+		if field.TypeCategory == types.CatInterface && !isEmptyInterface(field) && !field.Directive.Skip && !field.Directive.Empty {
+			e.emitComment(fmt.Sprintf("%s (%s) is not checked: no value is known to implement its methods, so it stays nil.", field.Name, literalType(field)))
+		}
+	}
 	e.emitRaw(fmt.Sprintf("clonetest.CopiesEveryField(t, (*%s).Clone, %q, %q)", info.Name, tagKey, regen))
 	e.indent--
 	e.emitRaw("}")
@@ -473,7 +463,7 @@ func (e *testEmitter) emitMutationSubTest(field types.FieldInfo, structName stri
 			e.emitComment("Struct-value map: verify the two maps are independent (new key inserted in clone must not appear in original).")
 			buildOriginal(structName)
 			clone()
-			e.emitRaw(fmt.Sprintf("clone.%s[%s] = %s{}", field.Name, newKey, field.ValueType))
+			e.emitRaw(fmt.Sprintf("clone.%s[%s] = %s", field.Name, newKey, zeroLiteral(field, field.ValueType, field.ValueIsThirdParty)))
 			e.emitRaw(fmt.Sprintf("if _, ok := original.%s[%s]; ok {", field.Name, newKey))
 			e.indent++
 			e.emitRaw(fmt.Sprintf(`t.Errorf("field %s: new key inserted in clone appeared in original")`, field.Name))
@@ -589,10 +579,12 @@ func (e *testEmitter) emitSkipTest(info *types.StructInfo) {
 		}
 		e.emitComment(fmt.Sprintf("Skip-tagged field %s must be zero-valued in the clone.", field.Name))
 		zeroVal := zeroValue(field)
-		if field.TypeCategory == types.CatStruct {
+		switch {
+		case field.TypeCategory == types.CatStruct || field.TypeCategory == types.CatThirdPartyStruct,
+			field.TypeCategory == types.CatUnknown && !canBeNil(field):
 			// Structs: use reflect.DeepEqual against zero literal for comparability.
 			e.emitRaw(fmt.Sprintf("if !reflect.DeepEqual(clone.%s, %s) {", field.Name, zeroVal))
-		} else {
+		default:
 			e.emitRaw(fmt.Sprintf("if clone.%s != %s {", field.Name, zeroVal))
 		}
 		e.indent++
@@ -674,7 +666,7 @@ func (e *testEmitter) emitShallowTest(info *types.StructInfo) {
 				e.emitRaw("}")
 			} else {
 				e.emitRaw(fmt.Sprintf("originalLen := len(original.%s)", field.Name))
-				e.emitRaw(fmt.Sprintf("for k := range original.%s { original.%s[k] = %s{}; break }", field.Name, field.Name, field.ValueType))
+				e.emitRaw(fmt.Sprintf("for k := range original.%s { original.%s[k] = %s; break }", field.Name, field.Name, zeroLiteral(field, field.ValueType, field.ValueIsThirdParty)))
 				e.emitRaw(fmt.Sprintf("if len(clone.%s) != originalLen {", field.Name))
 				e.indent++
 				e.emitRaw(fmt.Sprintf(`t.Errorf("shallow field %s: clone does not share map reference with original")`, field.Name))
@@ -708,7 +700,7 @@ func (e *testEmitter) emitEmptyTest(info *types.StructInfo) {
 	e.emitRaw(fmt.Sprintf("original := &%s{", info.Name))
 	e.indent++
 	for _, field := range info.Fields {
-		if field.Directive.Empty && !isPrimitiveCategory(field.TypeCategory) {
+		if hasEmptyCheck(field) {
 			e.emitRaw(fmt.Sprintf("%s: %s,", field.Name, testFieldValue(field)))
 		}
 	}
@@ -725,7 +717,7 @@ func (e *testEmitter) emitEmptyTest(info *types.StructInfo) {
 	e.emitBlankLine()
 
 	for _, field := range info.Fields {
-		if !field.Directive.Empty || isPrimitiveCategory(field.TypeCategory) {
+		if !hasEmptyCheck(field) {
 			continue
 		}
 		switch field.TypeCategory {
@@ -826,20 +818,73 @@ func testFieldValue(field types.FieldInfo) string {
 		if field.PointedToIsPrimitiveAlias {
 			underType = field.PointedToUnderlyingType
 		}
-		return fmt.Sprintf("ptr(%s)", primitiveTestValue(origType, underType))
+		// The type argument keeps an untyped constant from making a *int for a *MyInt field.
+		return fmt.Sprintf("clonetest.Ptr[%s](%s)", origType, primitiveTestValue(origType, underType))
 	case types.CatPtrStruct:
 		return fmt.Sprintf("&%s{}", field.PointedToType)
 	case types.CatStruct:
-		return fmt.Sprintf("%s{}", literalType(field))
+		return zeroLiteral(field, literalType(field), false)
 	case types.CatInterface:
+		if !isEmptyInterface(field) {
+			return "nil" // no value is known to implement its methods
+		}
 		// Return a non-nil map for interface fields to properly test cloners
 		// that expect map[string]any (common for JSON metadata fields).
 		return `map[string]any{"k": "v"}`
-	case types.CatUnknown:
-		return "nil"
+	case types.CatThirdPartyStruct, types.CatUnknown:
+		return unknownZero(field)
 	default:
 		return "nil"
 	}
+}
+
+// unknownZero returns the zero value of a type the generator cannot classify: nil when the
+// type expression shows it can hold nil (what earlier versions emitted), else *new(T).
+func unknownZero(field types.FieldInfo) string {
+	if canBeNil(field) {
+		return "nil"
+	}
+	return fmt.Sprintf("*new(%s)", literalType(field))
+}
+
+// canBeNil reports whether the field's type expression is a pointer, func, chan, slice or map.
+func canBeNil(field types.FieldInfo) bool {
+	t := literalType(field)
+	for _, prefix := range []string{"*", "func", "chan", "<-chan", "[]", "map["} {
+		if strings.HasPrefix(t, prefix) {
+			return true
+		}
+	}
+	return false
+}
+
+// zeroLiteral returns the zero value of t, a type the generator could not resolve to a basic
+// type: a struct, or a named type from a package doppelgen does not parse. A deep field's
+// Clone() calls t.Clone(), so t is a struct there and t{} is fine (and what earlier versions
+// emitted). Under any other tag, or when t is from another module (thirdParty: Clone() calls
+// a user function instead), t may be a named string or interface, for which t{} does not
+// compile, so it is *new(t), which compiles for every type.
+func zeroLiteral(field types.FieldInfo, t string, thirdParty bool) string {
+	if isDeepCopied(field) && !thirdParty {
+		return t + "{}"
+	}
+	return "*new(" + t + ")"
+}
+
+// isDeepCopied reports whether Clone() deep-copies the field (no skip, shallow, empty or clone tag).
+func isDeepCopied(field types.FieldInfo) bool {
+	d := field.Directive
+	return !d.Skip && !d.Shallow && !d.Empty && !d.Clone
+}
+
+// isEmptyInterface reports whether an interface field's type has no methods, so any value
+// satisfies it. UnderlyingType holds the interface of a named interface type.
+func isEmptyInterface(field types.FieldInfo) bool {
+	t := field.UnderlyingType
+	if t == "" {
+		t = literalType(field)
+	}
+	return t == "any" || t == "interface{}"
 }
 
 // literalType is the field's type for a composite literal: the type as written in the source,
@@ -900,7 +945,11 @@ func sliceTestValue(field types.FieldInfo) string {
 		// Use non-nil maps for any/interface elements to satisfy cloners expecting maps.
 		return fmt.Sprintf(`%s{map[string]any{"k": "v"}, map[string]any{"k": "other"}}`, field.Type)
 	}
-	return fmt.Sprintf("%s{{}, {}}", field.Type)
+	if isDeepCopied(field) && !field.ElemIsThirdParty {
+		return fmt.Sprintf("%s{{}, {}}", field.Type) // see zeroLiteral
+	}
+	e := zeroLiteral(field, elem, field.ElemIsThirdParty)
+	return fmt.Sprintf("%s{%s, %s}", field.Type, e, e)
 }
 
 // mapTestLiteral returns a Go literal for a non-empty map.
@@ -920,7 +969,7 @@ func mapTestKey(field types.FieldInfo) string {
 	if field.KeyIsPrimitiveAlias {
 		return primitiveTestValue(keyType, field.KeyUnderlyingType)
 	}
-	return fmt.Sprintf("%s{}", keyType)
+	return fmt.Sprintf("*new(%s)", keyType) // keys are never cloned, so a struct key is unproven
 }
 
 // mapTestKeyAlternate returns a key other than mapTestKey's, so inserting it adds an entry
@@ -952,7 +1001,7 @@ func mapTestValueLiteral(field types.FieldInfo) string {
 	if field.ValueIsPrimitiveAlias {
 		return primitiveTestValue(valType, field.ValueUnderlyingType)
 	}
-	return fmt.Sprintf("%s{}", valType)
+	return zeroLiteral(field, valType, field.ValueIsThirdParty)
 }
 
 // alternateSliceValue returns a different literal than the default test value, used to detect shared backing memory.
@@ -1030,7 +1079,9 @@ func zeroValue(field types.FieldInfo) string {
 	case types.CatPtrPrimitive, types.CatPtrStruct:
 		return "nil"
 	case types.CatStruct:
-		return fmt.Sprintf("%s{}", literalType(field))
+		return zeroLiteral(field, literalType(field), false)
+	case types.CatThirdPartyStruct, types.CatUnknown:
+		return unknownZero(field)
 	case types.CatInterface:
 		return "nil"
 	default:
@@ -1056,6 +1107,8 @@ func primitiveZeroValue(originalType, underlyingType string) string {
 		return "0.0"
 	case "complex64", "complex128":
 		return fmt.Sprintf("%s(0 + 0i)", originalType)
+	case "error":
+		return "nil"
 	case "time.Time":
 		return "(time.Time{})"
 	case "time.Duration":
@@ -1066,16 +1119,6 @@ func primitiveZeroValue(originalType, underlyingType string) string {
 }
 
 // -------------------------------------------- Field Category Predicates --------------------------------------------
-
-// hasPtrPrimitiveFields reports whether the struct has any pointer-to-primitive fields.
-func (e *testEmitter) hasPtrPrimitiveFields(info *types.StructInfo) bool {
-	for _, field := range info.Fields {
-		if field.TypeCategory == types.CatPtrPrimitive {
-			return true
-		}
-	}
-	return false
-}
 
 // hasDeepContainerFields reports whether the struct has at least one deep-copied container field
 // (slice, map, pointer) that requires mutation independence verification.
@@ -1111,7 +1154,7 @@ func (e *testEmitter) hasShallowContainerFields(info *types.StructInfo) bool {
 // hasEmptyFields reports whether the struct has any empty-tagged non-primitive fields.
 func (e *testEmitter) hasEmptyFields(info *types.StructInfo) bool {
 	for _, field := range info.Fields {
-		if field.Directive.Empty && !isPrimitiveCategory(field.TypeCategory) {
+		if hasEmptyCheck(field) {
 			return true
 		}
 	}
@@ -1124,6 +1167,21 @@ func (e *testEmitter) hasCloneTagFields(info *types.StructInfo) bool {
 		if field.Directive.Clone {
 			return true
 		}
+	}
+	return false
+}
+
+// hasEmptyCheck reports whether the field is tagged empty and of a category the EmptyFields
+// test checks. Other categories (primitives, interfaces, third-party and unknown types) keep
+// their value under empty, so there is nothing to assert, and including them alone would
+// leave the test's clone unused.
+func hasEmptyCheck(field types.FieldInfo) bool {
+	if !field.Directive.Empty {
+		return false
+	}
+	switch field.TypeCategory {
+	case types.CatSlice, types.CatMap, types.CatPtrStruct, types.CatStruct:
+		return true
 	}
 	return false
 }

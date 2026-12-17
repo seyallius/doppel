@@ -217,3 +217,7 @@ func fill(v reflect.Value, inProgress map[reflect.Type]bool) {
 		}
 	}
 }
+
+// Ptr returns a pointer to a copy of v. Generated tests use it for pointer-to-primitive
+// fields; it lives here so that several generated test files in one package can share it.
+func Ptr[T any](v T) *T { return &v }

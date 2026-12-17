@@ -109,7 +109,7 @@ Unexported fields are never cloned by doppelgen, so neither test looks at them.
 Install `doppelgen` as a [Go tool](https://go.dev/doc/modules/managing-dependencies#tools) of your module (Go 1.24+), pinned to a version:
 
 ```bash
-go get -tool github.com/seyallius/doppel/cmd/doppelgen@v1.4.0
+go get -tool github.com/seyallius/doppel/cmd/doppelgen@v1.4.1
 ```
 
 Add a directive to any Go file of the package that holds your structs:
@@ -117,6 +117,14 @@ Add a directive to any Go file of the package that holds your structs:
 ```go
 //go:generate go tool doppelgen --type=MyStruct
 ```
+
+`go generate` runs the command in the directory of the file that holds the
+directive, so leave `--package` out when the directive sits in the package being
+generated: that package is already the working directory. A relative `--package`
+is resolved against the working directory, so `--package=./object` in a file of
+package `object` points at `object/object` and fails. To generate a different
+package from a directive, give its path relative to the directive's file, as
+[cmd/doppelgen/main.go](https://github.com/seyallius/doppel/blob/main/cmd/doppelgen/main.go) does.
 
 Then run:
 
@@ -137,7 +145,7 @@ If you want full control, install `doppelgen` locally (see [doppelgen installati
 | Flag        | Description                                                                  |
 |-------------|------------------------------------------------------------------------------|
 | `--type`    | Comma-separated struct names                                                 |
-| `--package` | Target package directory (can be specified multiple times for multi-package) |
+| `--package` | Target package directory, relative to the working directory (can be specified multiple times for multi-package; omit it in `//go:generate`) |
 | `--output`  | Output directory (locked/disallowed when using multiple `--package` flags)   |
 | `--tag`     | Custom struct tag name (default: doppel)                                     |
 | `--preview` | Print generated code to stdout                                               |
@@ -151,7 +159,7 @@ If you want full control, install `doppelgen` locally (see [doppelgen installati
 go get github.com/seyallius/doppel
 
 // Installing doppelgen as a tool of your module (recommended, see Quick start above)
-go get -tool github.com/seyallius/doppel/cmd/doppelgen@v1.4.0
+go get -tool github.com/seyallius/doppel/cmd/doppelgen@v1.4.1
 
 // Or installing the doppelgen binary globally
 go install github.com/seyallius/doppel/cmd/doppelgen@latest

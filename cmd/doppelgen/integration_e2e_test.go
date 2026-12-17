@@ -236,3 +236,29 @@ func assertFileExists(t *testing.T, path string) {
 		t.Errorf("expected file at %s, but found a directory", path)
 	}
 }
+
+// TestRun_RelativePackageIsCwdRelative pins the rule that a relative --package resolves
+// against the working directory (as in v1.3.x), and that a wrong one says so, including the
+// go generate case where the working directory is the package itself.
+func TestRun_RelativePackageIsCwdRelative(t *testing.T) {
+	t.Parallel()
+
+	wd, err := os.Getwd()
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	// Resolves from the working directory (cmd/doppelgen), like go generate's.
+	cfg := &types.GeneratorConfig{Packages: []string{"./testdata/basic"}, TypeNames: []string{"Address"}, Preview: true, Tag: "doppel"}
+	if err := run(cfg); err != nil {
+		t.Fatalf("relative --package from the working directory: %v", err)
+	}
+
+	cfg = &types.GeneratorConfig{Packages: []string{"./object"}, Tag: "doppel"}
+	err = run(cfg)
+	want := "package directory ./object does not exist (relative to the working directory " + wd +
+		"; under go generate that is the package's own directory, so omit --package or use .)"
+	if err == nil || err.Error() != want {
+		t.Fatalf("got error %v\nwant %s", err, want)
+	}
+}

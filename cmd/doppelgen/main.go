@@ -62,6 +62,9 @@ func run(cfg *types.GeneratorConfig) error {
 		if err != nil {
 			return fmt.Errorf("resolve target directory %q: %w", pkg, err)
 		}
+		if err := checkPackageDir(pkg, absDir); err != nil {
+			return err
+		}
 		absPackages = append(absPackages, absDir)
 	}
 
@@ -199,6 +202,21 @@ func determineOutputDirectory(cfg *types.GeneratorConfig, info *types.StructInfo
 	}
 	// Fallback (should rarely happen if parser populates info.File correctly)
 	return "."
+}
+
+// checkPackageDir returns an error when --package names no directory. A relative --package
+// is resolved against the working directory, which under go generate is the directory of the
+// file holding the //go:generate line, so --package=./object there means object/object.
+func checkPackageDir(pkg, absDir string) error {
+	if info, err := os.Stat(absDir); err == nil && info.IsDir() {
+		return nil
+	}
+	if filepath.IsAbs(pkg) {
+		return fmt.Errorf("package directory %s does not exist", pkg)
+	}
+	wd, _ := os.Getwd()
+	return fmt.Errorf("package directory %s does not exist (relative to the working directory %s; "+
+		"under go generate that is the package's own directory, so omit --package or use .)", pkg, wd)
 }
 
 // relSourcePath returns file relative to moduleRoot with forward slashes, or only the file

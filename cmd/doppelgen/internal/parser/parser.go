@@ -173,7 +173,7 @@ func parseASTFiles(fset *token.FileSet, files []*ast.File, tagKey string) (*Pars
 				structInfo := &types.StructInfo{
 					Name:    typeName,
 					File:    filePath,
-					Imports: fileImportSpecs(file),
+					Imports: fileImportSpecs(file, nil),
 					Package: result.Package,
 					Doc:     doc,
 					Fields:  []types.FieldInfo{},
@@ -422,6 +422,12 @@ func resolveTypeCategory(fi *types.FieldInfo) {
 		key, val := parseMapType(t)
 		fi.KeyType = key
 		fi.ValueType = val
+		return
+	}
+
+	// "any" is the empty interface, not a struct named any.
+	if t == "any" {
+		fi.TypeCategory = types.CatInterface
 		return
 	}
 

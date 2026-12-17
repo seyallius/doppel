@@ -1,5 +1,42 @@
 # Changelog
 
+## v1.4.1
+
+Regenerate (`go generate ./...`) to get generated tests that compile for the fields below. If you deleted generated test files or kept a hand-written stand-in because of this, you can drop the workaround after regenerating.
+
+### Fixed
+
+- Generated tests now compile for fields whose type is a named non-struct type or an interface, whatever their tag (`shallow`, `-`, `empty` or none). Previously they wrote a composite literal such as `any{}` or `pipelineTypes.DomainUsageType{}`, and the whole test package failed to build. The test value now follows the field's underlying type:
+  - `any` and `interface{}` are interfaces, not structs.
+  - Named types are looked up where they are declared, including in other packages of the same module. A named string, int or bool gets a value of that kind; a named slice or map, a slice or map value.
+  - An interface with methods stays nil, and `Test<Type>_Clone_CopiesEveryField` says in a comment that it doesn't check it.
+  - A named type the generator cannot inspect (from another module) gets its zero value, `*new(T)`. So does an element or map value of such a type, also in deep slices and maps.
+  - A named pointer type gets a pointer to a value; a named func or chan type keeps its zero value (`reflect.DeepEqual` never considers two non-nil funcs equal).
+- Generated `Clone()` code now compiles for these fields where it did not before:
+  - `doppel:"empty"` on `any` or on a named basic type from another package of the module: direct assignment instead of `T{}`.
+  - Untagged (deep) `any`: calls the convention function `Clone<Struct><Field>`, as `interface{}` already did, instead of `x.Field.Clone()`.
+  - Untagged named basic type from another package: direct assignment instead of `x.Field.Clone()`.
+  - Untagged named slice or map type (same package, or another package of the module with builtin element types): `manual.CloneSlice` / `manual.CloneMap` instead of `x.Field.Clone()`. A named type with its own `Clone()` method still uses it.
+  - Untagged slice or map of a named basic type from another package (`[]pt.Str`, `map[pt.Str]pt.Int`): copied with `manual.Identity` instead of calling `Clone()` on each element.
+- Generated tests used a `ptr` helper declared in every test file, so two generated test files with pointer fields in one package did not compile. They now call `clonetest.Ptr`.
+- A `*MyInt` field (pointer to a named basic type) got a `*int` test value and did not compile.
+- A project package whose directory name differs from its package name (`pipeline/types` holding `package pipelineTypes`), imported without an alias, is now imported under its package name in generated files. Before, doppelgen took the name from the directory and left the import to goimports, which drops it when it cannot load the package, and the generated files failed with `undefined: pipelineTypes`.
+- `Test<Type>_Clone_EmptyFields` was emitted, unused and not compiling, when the only `empty`-tagged fields were of a kind it does not check (an interface, a type from another module).
+- `doppelgen --package=X` with a directory that does not exist now says so: `package directory X does not exist (relative to the working directory Y; under go generate that is the package's own directory, so omit --package or use .)`. A relative `--package` is resolved against the working directory, as in every earlier version; under `go generate` that is the directory of the file holding the directive, so `--package=./object` in package `object` meant `object/object`. README and Getting Started now say to omit `--package` in a `//go:generate` line that sits in the package being generated. A failed run no longer prints the whole flag list after the error.
+
+### Changed
+
+- One `Clone()` change in code that compiled before: an untagged field that points to a named basic type from another package of the module (`*pt.Int`) was copied by assigning the pointer, so the clone shared it with the original. It is now deep-copied with `manual.ClonePointer`, like a pointer to a basic type of the same package. All other `Clone()` output that compiled under v1.4.0 is unchanged.
+- Generated tests write `*new(T)` instead of `T{}` (the same zero value) for shallow, `-` and `empty` fields of struct type, and for elements and map values from another module (`[]webauthn.Credential{*new(webauthn.Credential), …}`).
+- New `clonetest.Ptr`. Generated tests need doppel v1.4.1 or later in `go.mod`.
+
+### Known limitations
+
+These are still treated as structs, so they need `doppel:"shallow"` or `doppel:"-"`:
+
+- a type defined on an imported type (`type Wrapped ext.Status`), when tagged `empty` or left untagged;
+- a named slice or map from another package whose elements are that package's own types (`pt.Items` defined as `[]Item`), when left untagged.
+
 ## v1.4.0
 
 ### Added

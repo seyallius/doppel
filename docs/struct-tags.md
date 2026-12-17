@@ -111,6 +111,45 @@ type Cache struct {
 }
 ```
 
+## Named types and interfaces
+
+The generator decides how to copy a field, and which value its generated tests use,
+from the field's **underlying** type, not from its declared name. A named type is
+looked up where it is declared: in the same package, or in another package of the
+same module.
+
+| Field type                                  | Treated as                          | Example test value       |
+|---------------------------------------------|-------------------------------------|--------------------------|
+| `type Level int`, `pkg.Status` (a string)   | the basic type                      | `1`, `"test"`            |
+| `type Names []string`, `type Attrs map[…]…` | a slice or map                      | `Names{"test", "other"}` |
+| `any`, `interface{}`                        | an interface (`clone` convention)   | `map[string]any{…}`      |
+| an interface with methods                   | an interface (`clone` convention)   | `nil`, see below         |
+| `type IntPtr *int`                          | a pointer to the basic type         | `clonetest.Ptr[int](1)`  |
+| `type Handler func()`, `type Events chan T` | copied by assignment                | `*new(T)` (zero value)   |
+| a named type from another module            | a type the generator cannot inspect | `*new(T)` (zero value)   |
+
+A deep (untagged) interface field calls a convention function, like the `clone`
+tag: `Clone<StructName><FieldName>`. No generated value can implement an
+interface's methods, so such a field stays nil in the generated tests and
+`Test<Type>_Clone_CopiesEveryField` does not check it; the test says so in a comment.
+
+Types from another module (third-party packages) are not parsed. Tag them
+`shallow` or `-`, or provide the `Clone<StructName><FieldName>` convention function
+for a deep copy.
+
+Func and chan fields keep their zero value in `Test<Type>_Clone_DeepEqual`:
+`reflect.DeepEqual` never considers two non-nil funcs equal.
+`Test<Type>_Clone_CopiesEveryField` still gives a chan field a value; it leaves
+func fields unchecked.
+
+Not resolved yet, so still treated as structs (they need `doppel:"shallow"` or
+`doppel:"-"`):
+
+- a type defined on an imported type, such as `type Wrapped ext.Status`, when
+  tagged `empty` or left untagged;
+- a named slice or map from another package whose elements are that package's own
+  types, such as `pt.Items` defined as `[]Item`, when left untagged.
+
 ## Using tags with `doppelgen`
 
 When you run the code generator, it reads the struct tags and emits the

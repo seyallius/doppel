@@ -29,8 +29,9 @@ func newRootCmd() *cobra.Command {
 	)
 
 	cmd := &cobra.Command{
-		Use:   "doppelgen",
-		Short: "Generate Clone() method implementations from doppel struct tags",
+		Use:          "doppelgen",
+		SilenceUsage: true, // a run error is not a usage error; the flag list would bury it
+		Short:        "Generate Clone() method implementations from doppel struct tags",
 		Long: `doppelgen is a code generator that reads Go source files with doppel struct tags
 and emits Clone() method implementations. It analyses struct fields, resolves type
 dependencies across packages, and produces idiomatic Go code with proper

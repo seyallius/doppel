@@ -20,6 +20,7 @@ import (
 type Emitter struct {
 	buf     bytes.Buffer
 	imports map[string]types.ImportSpec
+	aliases map[string]string // import path → alias the source file uses for it
 	indent  int
 }
 
@@ -128,6 +129,11 @@ func (e *Emitter) emitImports(info *types.StructInfo) {
 //   - Skips adding imports for third-party types (convention functions live in
 //     the user's own package, alongside the generated file).
 func (e *Emitter) collectImports(info *types.StructInfo) {
+	e.aliases = make(map[string]string, len(info.Imports))
+	for _, spec := range info.Imports {
+		e.aliases[spec.Path] = spec.Alias
+	}
+
 	needsManual := false
 	needsCore := false
 
@@ -174,10 +180,11 @@ func (e *Emitter) collectImports(info *types.StructInfo) {
 	}
 }
 
-// addImport registers a package path to be included in the import block.
+// addImport registers a package path to be included in the import block, under the alias the
+// source file's imports give it (info.Imports), if any.
 func (e *Emitter) addImport(path string) {
 	if _, ok := e.imports[path]; !ok {
-		e.imports[path] = types.ImportSpec{Path: path}
+		e.imports[path] = types.ImportSpec{Path: path, Alias: e.aliases[path]}
 	}
 }
 

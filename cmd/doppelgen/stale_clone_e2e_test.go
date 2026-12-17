@@ -58,28 +58,7 @@ func CloneAppMeta(v interface{}) (interface{}, error) { return v, nil }
 `
 
 func TestE2E_StaleClone_GeneratedTestsCatchIt(t *testing.T) {
-	if testing.Short() {
-		t.Skip("builds and runs a generated module with the go command")
-	}
-	goBin, err := exec.LookPath("go")
-	if err != nil {
-		t.Skip("go command not found")
-	}
-	t.Parallel()
-
-	repoRoot, err := filepath.Abs(filepath.Join("..", ".."))
-	if err != nil {
-		t.Fatal(err)
-	}
-	goSum, err := os.ReadFile(filepath.Join(repoRoot, "go.sum"))
-	if err != nil {
-		t.Fatal(err)
-	}
-
-	dir := t.TempDir()
-	goMod := "module example.com/app\n\ngo 1.25\n\nrequire github.com/seyallius/doppel v1.4.0\n\nreplace github.com/seyallius/doppel => " + repoRoot + "\n"
-	writeFile(t, dir, "go.mod", goMod)
-	writeFile(t, dir, "go.sum", string(goSum))
+	dir, goTest := newTestModule(t, "example.com/app")
 	writeFile(t, dir, "app.go", staleSource)
 	writeFile(t, dir, "conv.go", staleConvention)
 
@@ -90,14 +69,6 @@ func TestE2E_StaleClone_GeneratedTestsCatchIt(t *testing.T) {
 			t.Fatalf("run(): %v", err)
 		}
 	}
-	goTest := func() (string, bool) {
-		t.Helper()
-		cmd := exec.Command(goBin, "test", "-count=1", "-v", ".")
-		cmd.Dir = dir
-		cmd.Env = append(os.Environ(), "GOWORK=off", "GOFLAGS=-mod=mod", "GOPROXY=off")
-		out, err := cmd.CombinedOutput()
-		return string(out), err == nil
-	}
 	addField := func(field string) {
 		t.Helper()
 		src, err := os.ReadFile(filepath.Join(dir, "app.go"))
@@ -106,24 +77,16 @@ func TestE2E_StaleClone_GeneratedTestsCatchIt(t *testing.T) {
 		}
 		writeFile(t, dir, "app.go", strings.Replace(string(src), "// addField", field+"\n\t// addField", 1))
 	}
-	requireIn := func(out string, wants ...string) {
-		t.Helper()
-		for _, w := range wants {
-			if !strings.Contains(out, w) {
-				t.Errorf("output lacks %q:\n%s", w, out)
-			}
-		}
-	}
 
 	// 1. Fresh generation: every generated test passes, the new ones included.
 	generate()
 	header, _ := os.ReadFile(filepath.Join(dir, "app.clone_gen.go"))
-	requireIn(string(header), "// Source: app.go\n")
+	requireIn(t, string(header), "// Source: app.go\n")
 	out, ok := goTest()
 	if !ok {
 		t.Fatalf("generated tests fail right after generation:\n%s", out)
 	}
-	requireIn(out, "--- PASS: TestApp_Clone_FieldsUpToDate", "--- PASS: TestApp_Clone_CopiesEveryField")
+	requireIn(t, out, "--- PASS: TestApp_Clone_FieldsUpToDate", "--- PASS: TestApp_Clone_CopiesEveryField")
 
 	// 2. A new unexported field: doppelgen never clones those, so regenerating would change
 	// nothing and the guard stays quiet.
@@ -138,7 +101,7 @@ func TestE2E_StaleClone_GeneratedTestsCatchIt(t *testing.T) {
 	if ok {
 		t.Fatalf("generated tests pass although App gained a field Clone() does not copy:\n%s", out)
 	}
-	requireIn(out,
+	requireIn(t, out,
 		"--- FAIL: TestApp_Clone_FieldsUpToDate",
 		"added:   SoleSessionAuthLevel int",
 		"--- FAIL: TestApp_Clone_CopiesEveryField",
@@ -168,12 +131,65 @@ func TestE2E_StaleClone_GeneratedTestsCatchIt(t *testing.T) {
 	if ok {
 		t.Fatalf("generated tests pass although Clone() no longer copies Level:\n%s", out)
 	}
-	requireIn(out, "--- PASS: TestApp_Clone_FieldsUpToDate", "--- FAIL: TestApp_Clone_CopiesEveryField", "did not copy Level")
+	requireIn(t, out, "--- PASS: TestApp_Clone_FieldsUpToDate", "--- FAIL: TestApp_Clone_CopiesEveryField", "did not copy Level")
+}
+
+// newTestModule creates a temporary module named modulePath that uses this checkout of doppel,
+// and returns its directory and a func running `go test -v ./...` in it (output, passed). It
+// skips the test under -short or without a go command, and marks it parallel.
+func newTestModule(t *testing.T, modulePath string) (string, func() (string, bool)) {
+	t.Helper()
+	if testing.Short() {
+		t.Skip("builds and runs a generated module with the go command")
+	}
+	goBin, err := exec.LookPath("go")
+	if err != nil {
+		t.Skip("go command not found")
+	}
+	t.Parallel()
+
+	repoRoot, err := filepath.Abs(filepath.Join("..", ".."))
+	if err != nil {
+		t.Fatal(err)
+	}
+	goSum, err := os.ReadFile(filepath.Join(repoRoot, "go.sum"))
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	dir := t.TempDir()
+	writeFile(t, dir, "go.mod", "module "+modulePath+"\n\ngo 1.25\n\nrequire github.com/seyallius/doppel v1.4.0\n\n"+
+		"replace github.com/seyallius/doppel => "+repoRoot+"\n")
+	writeFile(t, dir, "go.sum", string(goSum))
+
+	goTest := func() (string, bool) {
+		t.Helper()
+		cmd := exec.Command(goBin, "test", "-count=1", "-v", "./...")
+		cmd.Dir = dir
+		cmd.Env = append(os.Environ(), "GOWORK=off", "GOFLAGS=-mod=mod", "GOPROXY=off")
+		out, err := cmd.CombinedOutput()
+		return string(out), err == nil
+	}
+	return dir, goTest
+}
+
+// requireIn fails t for each of wants that out does not contain.
+func requireIn(t *testing.T, out string, wants ...string) {
+	t.Helper()
+	for _, w := range wants {
+		if !strings.Contains(out, w) {
+			t.Errorf("output lacks %q:\n%s", w, out)
+		}
+	}
 }
 
 func writeFile(t *testing.T, dir, name, content string) {
 	t.Helper()
-	if err := os.WriteFile(filepath.Join(dir, name), []byte(content), 0644); err != nil {
+	path := filepath.Join(dir, name)
+	if err := os.MkdirAll(filepath.Dir(path), 0755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(path, []byte(content), 0644); err != nil {
 		t.Fatal(err)
 	}
 }

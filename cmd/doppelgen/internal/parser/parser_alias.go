@@ -15,6 +15,8 @@ package parser
 import (
 	"go/ast"
 	"go/token"
+	gotypes "go/types"
+	"maps"
 	"strings"
 
 	"github.com/seyallius/doppel/cmd/doppelgen/internal/types"
@@ -99,6 +101,11 @@ func resolveTypeCategoryWithAliases(fi *types.FieldInfo, aliases primitiveAliasM
 				fi.TypeCategory = types.CatPtrStruct
 				fi.PointedToType = inner
 			}
+		case aliases[inner] != "": // *pkg.Name of a basic type from another project package
+			fi.TypeCategory = types.CatPtrPrimitive
+			fi.PointedToType = inner
+			fi.PointedToIsPrimitiveAlias = true
+			fi.PointedToUnderlyingType = aliases[inner]
 		default:
 			fi.TypeCategory = types.CatUnknown
 		}
@@ -140,6 +147,12 @@ func resolveTypeCategoryWithAliases(fi *types.FieldInfo, aliases primitiveAliasM
 		return
 	}
 
+	// "any" is the empty interface, not a struct named any.
+	if t == "any" {
+		fi.TypeCategory = types.CatInterface
+		return
+	}
+
 	// ── Builtin primitive value types ─────────────────────────────────────
 	if isBuiltinPrimitive(t) || isSafeValueType(t) {
 		fi.TypeCategory = types.CatPrimitive
@@ -169,4 +182,168 @@ func resolveTypeCategoryWithAliases(fi *types.FieldInfo, aliases primitiveAliasM
 	}
 
 	fi.TypeCategory = types.CatUnknown
+}
+
+// -------------------------------------------- Named Non-Struct Types --------------------------------------------
+
+// namedTypeMap maps a type name as a field writes it ("Names" for a type of the same package,
+// "pt.Names" for one of an imported project package) to its underlying type expression
+// ("[]string"). It holds only the types a field's declared name would otherwise pass for a
+// struct: non-struct, non-generic, without a Clone() method, and with an underlying type the
+// generated code can spell where the field is.
+type namedTypeMap map[string]string
+
+// collectNamedTypes returns the package's named non-struct types, keyed by bare name.
+func collectNamedTypes(files []*ast.File) namedTypeMap {
+	specs := make(map[string]*ast.TypeSpec)
+	for _, file := range files {
+		for _, decl := range file.Decls {
+			genDecl, ok := decl.(*ast.GenDecl)
+			if !ok || genDecl.Tok != token.TYPE {
+				continue
+			}
+			for _, spec := range genDecl.Specs {
+				if typeSpec, ok := spec.(*ast.TypeSpec); ok {
+					specs[typeSpec.Name.Name] = typeSpec
+				}
+			}
+		}
+	}
+
+	// A local type name is fine inside a slice, map or pointer if it is a struct (its Clone()
+	// copies the elements) or a basic type.
+	localElem := func(name string) bool {
+		if spec, ok := specs[name]; !ok || spec.TypeParams != nil {
+			return false
+		}
+		u := underlyingExpr(specs, name)
+		if u == nil {
+			_, isStruct := specs[name].Type.(*ast.StructType)
+			return isStruct
+		}
+		return isBasic(gotypes.ExprString(u))
+	}
+
+	hasClone := collectExistingCloneMethods(files)
+	named := make(namedTypeMap)
+	for name := range specs {
+		if hasClone[name] {
+			continue
+		}
+		if u := underlyingExpr(specs, name); u != nil {
+			if s := gotypes.ExprString(u); spellable(s, localElem) {
+				named[name] = s
+			}
+		}
+	}
+	return named
+}
+
+// fileNamedTypes returns the named types and primitive aliases a field in file can refer to:
+// the package's own, plus those of every project package the file imports, keyed by the name
+// the file uses for that package. Imported basic types also become primitive aliases, so a
+// []pt.Str or *pt.Str field is classified like a []Str or *Str one.
+func fileNamedTypes(local namedTypeMap, aliases primitiveAliasMap, file *ast.File, resolver *TypeResolver) (namedTypeMap, primitiveAliasMap) {
+	named := maps.Clone(local)
+	fileAliases := maps.Clone(aliases)
+	if resolver == nil {
+		return named, fileAliases
+	}
+	for _, imp := range file.Imports {
+		pkgName, imported := resolver.namedTypes(strings.Trim(imp.Path.Value, `"`))
+		if imported == nil {
+			continue
+		}
+		qualifier := pkgName
+		if imp.Name != nil {
+			if imp.Name.Name == "_" || imp.Name.Name == "." {
+				continue
+			}
+			qualifier = imp.Name.Name
+		}
+		for name, u := range imported {
+			// Only builtin element types: this file cannot spell the other package's own types.
+			if !isExported(name) || !spellable(u, nil) {
+				continue
+			}
+			named[qualifier+"."+name] = u
+			if isBuiltinPrimitive(u) {
+				fileAliases[qualifier+"."+name] = u
+			}
+		}
+	}
+	return named, fileAliases
+}
+
+// refineNamedType re-classifies a field whose declared type was taken for a struct but is a
+// named non-struct type, by that type's underlying type. fi.Type keeps the declared name for
+// the code that writes it. Basic types and interfaces record their underlying type in
+// UnderlyingType; for an interface it tells the test generator whether a value has to
+// implement methods.
+func refineNamedType(fi *types.FieldInfo, named namedTypeMap, aliases primitiveAliasMap) {
+	u, ok := named[fi.Type]
+	if !ok || fi.TypeCategory != types.CatStruct {
+		return
+	}
+	declared := fi.Type
+	fi.Type = u
+	resolveTypeCategoryWithAliases(fi, aliases)
+	fi.Type = declared
+	if fi.TypeCategory == types.CatPrimitive || fi.TypeCategory == types.CatInterface {
+		fi.UnderlyingType = u
+	}
+}
+
+// underlyingExpr follows named types of the same package (type A B; type B []string) to the
+// first type expression that is not one. It returns nil for structs, generics, and types
+// defined on an imported or unknown type, which keep their struct classification.
+func underlyingExpr(specs map[string]*ast.TypeSpec, name string) ast.Expr {
+	for range len(specs) + 1 { // bounded, so a (non-compiling) cycle cannot loop forever
+		spec, ok := specs[name]
+		if !ok || spec.TypeParams != nil {
+			return nil
+		}
+		switch t := spec.Type.(type) {
+		case *ast.Ident:
+			if _, local := specs[t.Name]; local {
+				name = t.Name
+				continue
+			}
+			if isBasic(t.Name) {
+				return t
+			}
+			return nil
+		case *ast.ArrayType, *ast.MapType, *ast.StarExpr, *ast.InterfaceType, *ast.FuncType, *ast.ChanType:
+			return t
+		default: // struct, imported type, generic instantiation
+			return nil
+		}
+	}
+	return nil
+}
+
+// spellable reports whether underlying type u can be used as the field's type category: a
+// basic type, an interface, func or chan (taken whole: only the kind matters), or a slice,
+// map or pointer whose element types pass elem (nil: builtin only). Fixed-size arrays are
+// left out.
+func spellable(u string, elem func(string) bool) bool {
+	ok := func(t string) bool { return isBasic(t) || (elem != nil && elem(t)) }
+	switch {
+	case strings.HasPrefix(u, "interface"), strings.HasPrefix(u, "func"),
+		strings.HasPrefix(u, "chan"), strings.HasPrefix(u, "<-chan"):
+		return true
+	case strings.HasPrefix(u, "[]"):
+		return ok(u[2:])
+	case strings.HasPrefix(u, "*"):
+		return ok(u[1:])
+	case strings.HasPrefix(u, "map["):
+		k, v := parseMapType(u)
+		return ok(k) && ok(v)
+	}
+	return isBasic(u)
+}
+
+// isBasic reports whether t is a builtin primitive or the empty interface.
+func isBasic(t string) bool {
+	return isBuiltinPrimitive(t) || t == "any" || t == "interface{}"
 }

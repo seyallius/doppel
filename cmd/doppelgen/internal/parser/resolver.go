@@ -12,7 +12,13 @@ package parser
 
 import (
 	"fmt"
+	"go/ast"
+	goparser "go/parser"
+	"go/token"
+	"io/fs"
+	"maps"
 	"os"
+	"slices"
 	"strings"
 	"sync"
 )
@@ -29,7 +35,14 @@ type TypeResolver struct {
 	ModuleRoot string // ModuleRoot is the absolute filesystem path of the directory containing go.mod.
 
 	mu    sync.RWMutex
-	cache map[string]*ParseResult // keyed by import path
+	cache map[string]*ParseResult  // keyed by import path
+	named map[string]importedNamed // keyed by import path; see namedTypes
+}
+
+// importedNamed is a project package's name and its named non-struct types.
+type importedNamed struct {
+	pkg   string
+	types namedTypeMap
 }
 
 // -------------------------------------------- Constructor(s) --------------------------------------------
@@ -41,6 +54,7 @@ func NewTypeResolver(modulePath, moduleRoot string) *TypeResolver {
 		ModulePath: modulePath,
 		ModuleRoot: moduleRoot,
 		cache:      make(map[string]*ParseResult),
+		named:      make(map[string]importedNamed),
 	}
 }
 
@@ -133,4 +147,37 @@ func (r *TypeResolver) WarnIfMissing(importPath string) {
 			"doppelgen: warning: import path %q looks internal but is not under module %q — treating as third-party\n",
 			importPath, r.ModulePath)
 	}
+}
+
+// namedTypes returns the package name and named non-struct types (collectNamedTypes) of the
+// project package importPath, or ("", nil) when importPath is not one. It parses only that
+// package's own files, not its imports, and caches the result.
+func (r *TypeResolver) namedTypes(importPath string) (string, namedTypeMap) {
+	r.mu.RLock()
+	entry, ok := r.named[importPath]
+	r.mu.RUnlock()
+	if ok {
+		return entry.pkg, entry.types
+	}
+
+	if r.IsProjectInternal(importPath) {
+		if dir, err := r.ImportPathToDir(importPath); err == nil {
+			notTest := func(fi fs.FileInfo) bool { return !strings.HasSuffix(fi.Name(), "_test.go") }
+			if pkgs, err := goparser.ParseDir(token.NewFileSet(), dir, notTest, goparser.SkipObjectResolution); err == nil {
+				for _, name := range slices.Sorted(maps.Keys(pkgs)) { // deterministic if a dir holds two
+					var files []*ast.File
+					for _, f := range pkgs[name].Files {
+						files = append(files, f)
+					}
+					entry = importedNamed{pkg: name, types: collectNamedTypes(files)}
+					break
+				}
+			}
+		}
+	}
+
+	r.mu.Lock()
+	r.named[importPath] = entry
+	r.mu.Unlock()
+	return entry.pkg, entry.types
 }

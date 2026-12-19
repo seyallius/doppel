@@ -588,7 +588,12 @@ func (e *testEmitter) emitSkipTest(info *types.StructInfo) {
 			e.emitRaw(fmt.Sprintf("if clone.%s != %s {", field.Name, zeroVal))
 		}
 		e.indent++
-		e.emitRaw(fmt.Sprintf(`t.Errorf("skip field %s = %%v, want zero value", clone.%s)`, field.Name, field.Name))
+		if strings.HasPrefix(literalType(field), "func") {
+			// go vet rejects a func value as a format argument.
+			e.emitRaw(fmt.Sprintf(`t.Errorf("skip field %s is not nil, want zero value")`, field.Name))
+		} else {
+			e.emitRaw(fmt.Sprintf(`t.Errorf("skip field %s = %%v, want zero value", clone.%s)`, field.Name, field.Name))
+		}
 		e.indent--
 		e.emitRaw("}")
 		e.emitBlankLine()

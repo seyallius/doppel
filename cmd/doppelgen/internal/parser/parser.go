@@ -9,7 +9,6 @@ import (
 	"go/ast"
 	"go/parser"
 	"go/token"
-	gotypes "go/types"
 	"sort"
 	"strings"
 	"unicode"
@@ -171,12 +170,13 @@ func parseASTFiles(fset *token.FileSet, files []*ast.File, tagKey string) (*Pars
 				doc := extractDocComment(genDecl, typeSpec)
 
 				structInfo := &types.StructInfo{
-					Name:    typeName,
-					File:    filePath,
-					Imports: fileImportSpecs(file, nil),
-					Package: result.Package,
-					Doc:     doc,
-					Fields:  []types.FieldInfo{},
+					Name:        typeName,
+					File:        filePath,
+					Imports:     fileImportSpecs(file, nil),
+					GuardFields: guardFields(structType),
+					Package:     result.Package,
+					Doc:         doc,
+					Fields:      []types.FieldInfo{},
 				}
 
 				// Check skip-gen heuristics.
@@ -375,7 +375,7 @@ func parseField(field *ast.Field, structName string, filePath string, tagKey str
 		fi := types.FieldInfo{
 			Name:      name.Name,
 			Type:      typeStr,
-			TypeExpr:  gotypes.ExprString(field.Type),
+			TypeExpr:  typeExprString(field.Type),
 			Tag:       tagValue,
 			Doc:       doc,
 			File:      filePath,

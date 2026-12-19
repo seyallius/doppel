@@ -1,5 +1,17 @@
 # Changelog
 
+## v1.5.0
+
+### Added
+
+- `--strict` makes a stale clone a build error. `--strict=Application,Flow` guards only the named types (some structs can stay optional, others strict); a bare `--strict` guards every type of the run. A guarded type's `*.clone_gen.go` ends with a conversion of the struct to an anonymous struct listing every field, exported or not, embedded ones included. Go accepts that only when the fields are identical and in the same order, so adding, removing, retyping or reordering a field stops `go build` at that line, with the regenerate command in the comment above it, until `go generate` is re-run. No run-time cost, no reflection. Trade-off: every branch touching a strict struct stops compiling until regenerated, including for unexported fields; a `doppel` tag change is not a type change, so only `FieldsUpToDate` catches that. Off by default; without it generated output is unchanged from v1.4.1. `--strict=X` for a type that is not being generated is an error.
+- The regenerate command printed by the generated tests includes `--strict` when it was used.
+
+### Fixed
+
+- The generated `SkipFields` test for a `-`-tagged `func` field passed the func to `t.Errorf`, which `go vet` (run by `go test`) rejects, so the test package failed.
+- A field whose type is an anonymous struct (`Anon struct{ A int }`) was written as `struct{...}` in `FieldsUpToDate`, which does not compile. It is now written in full.
+
 ## v1.4.1
 
 Regenerate (`go generate ./...`) to get generated tests that compile for the fields below. If you deleted generated test files or kept a hand-written stand-in because of this, you can drop the workaround after regenerating.

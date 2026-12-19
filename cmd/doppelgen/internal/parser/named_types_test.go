@@ -3,6 +3,7 @@ package parser_test
 import (
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 
 	"github.com/seyallius/doppel/cmd/doppelgen/internal/parser"
@@ -83,4 +84,36 @@ type T struct {
 		}
 	}
 	check("import alias", alias, "pt")
+}
+
+// TestParseProject_GuardFields checks that the --strict guard sees every field in order:
+// unexported and embedded ones, several names per declaration, and anonymous struct types in full.
+func TestParseProject_GuardFields(t *testing.T) {
+	t.Parallel()
+
+	root := t.TempDir()
+	if err := os.WriteFile(filepath.Join(root, "go.mod"), []byte("module example.com/m\n\ngo 1.25\n"), 0644); err != nil {
+		t.Fatal(err)
+	}
+	src := "package m\n\ntype Base struct{ X int }\n\ntype T struct {\n\tBase\n\t*Base2\n\tA, b int\n\tAnon struct{ P, Q int }\n\tm map[string][]int\n}\ntype Base2 struct{ Y int }\n"
+	if err := os.WriteFile(filepath.Join(root, "m.go"), []byte(src), 0644); err != nil {
+		t.Fatal(err)
+	}
+
+	res, err := parser.ParseProject(root, "doppel", "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	var got []string
+	for _, f := range res.Structs["T"].GuardFields {
+		if f.Embedded {
+			got = append(got, "embedded "+f.Type)
+		} else {
+			got = append(got, f.Name+" "+strings.Join(strings.Fields(f.Type), " "))
+		}
+	}
+	want := []string{"embedded Base", "embedded *Base2", "A int", "b int", "Anon struct{P, Q int}", "m map[string][]int"}
+	if strings.Join(got, "|") != strings.Join(want, "|") {
+		t.Errorf("guard fields\n got  %q\n want %q", got, want)
+	}
 }

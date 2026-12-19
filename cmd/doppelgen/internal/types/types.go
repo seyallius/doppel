@@ -58,15 +58,25 @@ const (
 
 // StructInfo describes a struct type eligible for Clone() generation, including metadata, fields, and skip status.
 type StructInfo struct {
-	Name       string       // type name (e.g., "User")
-	File       string       // source file path
-	Source     string       // source path for the generated "// Source:" header, relative to the module root
-	Imports    []ImportSpec // imports of the source file, so generated tests can name the field types
-	Package    string       // package name
-	Doc        string       // doc comment on the struct
-	Fields     []FieldInfo  // ordered field list
-	Skip       bool         // true if generation should be skipped
-	SkipReason string       // reason for skipping (e.g., "has existing Clone()", "doppel:skip-gen comment")
+	Name        string       // type name (e.g., "User")
+	File        string       // source file path
+	Source      string       // source path for the generated "// Source:" header, relative to the module root
+	Imports     []ImportSpec // imports of the source file, so generated tests can name the field types
+	Strict      bool         // emit a compile-time guard that breaks the build when the struct changes (--strict)
+	Regen       string       // command that regenerates this file, named in the guard's comment
+	GuardFields []GuardField // every field, exported or not, as declared; the guard must list them all
+	Package     string       // package name
+	Doc         string       // doc comment on the struct
+	Fields      []FieldInfo  // ordered field list
+	Skip        bool         // true if generation should be skipped
+	SkipReason  string       // reason for skipping (e.g., "has existing Clone()", "doppel:skip-gen comment")
+}
+
+// GuardField is a struct field as declared, for the --strict compile-time guard.
+type GuardField struct {
+	Name     string // empty for an embedded field
+	Type     string // type expression as written in the source
+	Embedded bool
 }
 
 // TypeInfo maps type names to their StructInfo, used during parsing and dependency resolution.
@@ -86,6 +96,7 @@ type GeneratorConfig struct {
 	Preview    bool     // print to stdout without writing files
 	Tag        string   // tag key (default: "doppel")
 	ModuleRoot string   // optional override for Go module root auto-detection
+	Strict     []string // types that get the compile-time guard; "*" means every generated type
 }
 
 // GenerationUnit represents a single file to be generated, containing one or more Clone() methods.

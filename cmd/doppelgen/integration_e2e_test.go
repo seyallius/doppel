@@ -262,3 +262,29 @@ func TestRun_RelativePackageIsCwdRelative(t *testing.T) {
 		t.Fatalf("got error %v\nwant %s", err, want)
 	}
 }
+
+// TestCLI_StrictFlag checks how the --strict flag is read: bare means every type, a list
+// means those types, and a value that is not an identifier is rejected before anything runs.
+func TestCLI_StrictFlag(t *testing.T) {
+	t.Parallel()
+
+	cmd := newRootCmd()
+	cmd.SetArgs([]string{"--strict=App,Flow", "--package=./does-not-exist"})
+	if err := cmd.Execute(); err == nil || strings.Contains(err.Error(), "invalid --strict") {
+		t.Fatalf("a valid --strict list was rejected: %v", err)
+	}
+
+	cmd = newRootCmd()
+	cmd.SetArgs([]string{"--strict=App,not-an-ident"})
+	if err := cmd.Execute(); err == nil || !strings.Contains(err.Error(), `invalid --strict type name "not-an-ident"`) {
+		t.Fatalf("got %v, want an invalid --strict type name error", err)
+	}
+
+	cmd = newRootCmd()
+	if err := cmd.ParseFlags([]string{"--strict"}); err != nil {
+		t.Fatal(err)
+	}
+	if got, _ := cmd.Flags().GetStringSlice("strict"); len(got) != 1 || got[0] != "*" {
+		t.Errorf("bare --strict = %q, want [*]", got)
+	}
+}

@@ -26,6 +26,7 @@ func newRootCmd() *cobra.Command {
 		preview    bool
 		tag        string
 		moduleRoot string
+		strict     []string
 	)
 
 	cmd := &cobra.Command{
@@ -50,6 +51,12 @@ Cross-package support:
 				Tag:        tag,
 				Packages:   packages,
 				ModuleRoot: moduleRoot,
+				Strict:     strict,
+			}
+			for _, name := range strict {
+				if name != "*" && !isValidGoIdent(name) {
+					return fmt.Errorf("invalid --strict type name %q: must be a valid Go identifier", name)
+				}
 			}
 
 			// Validate type names (CLI-specific syntax check)
@@ -73,6 +80,10 @@ Cross-package support:
 	cmd.Flags().StringVarP(&output, "output", "o", "", "Output directory for generated files (default: package directory, locked for multi-package)")
 	cmd.Flags().BoolVar(&preview, "preview", false, "Print generated code to stdout without writing files")
 	cmd.Flags().StringVar(&tag, "tag", "doppel", "Struct tag key to look for")
+	cmd.Flags().StringSliceVar(&strict, "strict", nil,
+		"Add a compile-time guard that stops the build when the struct changes after Clone() was generated.\n"+
+			"Bare --strict guards every generated type; --strict=A,B guards only those (the value needs the '=').")
+	cmd.Flags().Lookup("strict").NoOptDefVal = "*"
 	cmd.Flags().StringVar(&moduleRoot, "module-root", "",
 		"Override the Go module root directory. Defaults to auto-detection by walking up from --package until go.mod is found.\n"+
 			"Use this when go.mod is not in a parent of --package, or when running in unusual project layouts.")

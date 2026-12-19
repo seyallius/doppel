@@ -5,14 +5,17 @@
 //
 //	doppelgen --type=User,Order --package=mypackage --output=./generated
 //	doppelgen --type=User --preview
+//	doppelgen --type=User,Order --strict=User   # go build fails if User changes before regenerating
 //	doppelgen --package=. --output=./
 //	doppelgen --package=./models --module-root=/home/user/project
 package main
 
 import (
 	"fmt"
+	"maps"
 	"os"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"strings"
 
@@ -120,10 +123,18 @@ func run(cfg *types.GeneratorConfig) error {
 	}
 
 	// Headers name the source relative to the module root, so output doesn't depend on the machine.
+	regen := regenCommand(cfg, moduleRoot)
+	strictAll := slices.Contains(cfg.Strict, "*")
+	for _, name := range cfg.Strict {
+		if name != "*" && !slices.ContainsFunc(slices.Collect(maps.Values(filtered)), func(i *types.StructInfo) bool { return i.Name == name }) {
+			return fmt.Errorf("--strict names %q, which is not one of the types being generated", name)
+		}
+	}
 	for _, info := range filtered {
 		info.Source = relSourcePath(moduleRoot, info.File)
+		info.Regen = regen
+		info.Strict = strictAll || slices.Contains(cfg.Strict, info.Name)
 	}
-	regen := regenCommand(cfg, moduleRoot)
 
 	// ── Step 6: Generate Clone() methods ──────────────────────────────────
 	for _, typeName := range sortedKeys {
@@ -246,6 +257,11 @@ func regenCommand(cfg *types.GeneratorConfig, moduleRoot string) string {
 		}
 		if cfg.Output != "" {
 			args = append(args, "--output="+cfg.Output)
+		}
+		if slices.Contains(cfg.Strict, "*") {
+			args = append(args, "--strict")
+		} else if len(cfg.Strict) > 0 {
+			args = append(args, "--strict="+strings.Join(cfg.Strict, ","))
 		}
 		if cfg.Tag != "" && cfg.Tag != "doppel" {
 			args = append(args, "--tag="+cfg.Tag)

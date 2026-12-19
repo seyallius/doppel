@@ -6,8 +6,10 @@
 package parser
 
 import (
+	"bytes"
 	"fmt"
 	"go/ast"
+	"go/format"
 	"go/parser"
 	"go/token"
 	gotypes "go/types"
@@ -90,6 +92,37 @@ func buildFileImports(file *ast.File, resolver *TypeResolver) map[string]string 
 	}
 
 	return result
+}
+
+// typeExprString returns the type expression as written. go/types abbreviates a struct
+// type to "struct{...}", which cannot be pasted into generated code, so those are printed in full.
+func typeExprString(expr ast.Expr) string {
+	s := gotypes.ExprString(expr)
+	if !strings.Contains(s, "...") {
+		return s
+	}
+	var buf bytes.Buffer
+	if err := format.Node(&buf, token.NewFileSet(), expr); err != nil {
+		return s
+	}
+	return buf.String()
+}
+
+// guardFields lists every field of st in declaration order, unexported and embedded ones
+// included: a struct conversion only compiles when all of them match.
+func guardFields(st *ast.StructType) []types.GuardField {
+	var fields []types.GuardField
+	for _, f := range st.Fields.List {
+		expr := typeExprString(f.Type)
+		if len(f.Names) == 0 {
+			fields = append(fields, types.GuardField{Type: expr, Embedded: true})
+			continue
+		}
+		for _, n := range f.Names {
+			fields = append(fields, types.GuardField{Name: n.Name, Type: expr})
+		}
+	}
+	return fields
 }
 
 // fileImportSpecs returns the file's imports, leaving out blank and dot imports. Generated
@@ -232,7 +265,7 @@ func parseFieldWithResolver(
 		fi := types.FieldInfo{
 			Name:      name.Name,
 			Type:      typeStr,
-			TypeExpr:  gotypes.ExprString(field.Type),
+			TypeExpr:  typeExprString(field.Type),
 			Tag:       tagValue,
 			Doc:       doc,
 			File:      filePath,
@@ -421,12 +454,13 @@ func parseASTFilesWithResolver(
 				doc := extractDocComment(genDecl, typeSpec)
 
 				structInfo := &types.StructInfo{
-					Name:    typeName,
-					File:    filePath,
-					Imports: fileImportSpecs(file, resolver),
-					Package: result.Package,
-					Doc:     doc,
-					Fields:  []types.FieldInfo{},
+					Name:        typeName,
+					File:        filePath,
+					Imports:     fileImportSpecs(file, resolver),
+					GuardFields: guardFields(structType),
+					Package:     result.Package,
+					Doc:         doc,
+					Fields:      []types.FieldInfo{},
 				}
 
 				// Check skip-gen heuristics.

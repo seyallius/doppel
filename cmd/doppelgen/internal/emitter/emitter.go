@@ -45,6 +45,9 @@ func Generate(structInfo *types.StructInfo) (string, error) {
 	if err := e.emitCloneMethod(structInfo); err != nil {
 		return "", fmt.Errorf("emit Clone() for %s: %w", structInfo.Name, err)
 	}
+	if structInfo.Strict {
+		e.emitStrictGuard(structInfo)
+	}
 
 	// Format the generated source using Go's standard formatter.
 	raw := strings.TrimSpace(e.buf.String()) + "\n"
@@ -132,6 +135,9 @@ func (e *Emitter) collectImports(info *types.StructInfo) {
 	e.aliases = make(map[string]string, len(info.Imports))
 	for _, spec := range info.Imports {
 		e.aliases[spec.Path] = spec.Alias
+		if info.Strict {
+			e.addImport(spec.Path) // the guard names every field's type; imports.Process drops the unused
+		}
 	}
 
 	needsManual := false
@@ -242,6 +248,30 @@ func (e *Emitter) emitCloneMethod(info *types.StructInfo) error {
 	e.emitRaw("}")
 
 	return nil
+}
+
+// -------------------------------------------- Strict Guard --------------------------------------------
+
+// emitStrictGuard emits a conversion of the struct to an anonymous struct listing every field.
+// Go allows it only when both have the same fields in the same order (tags aside), so adding,
+// removing, retyping or reordering a field stops the package from compiling until Clone() is
+// regenerated. It costs nothing at run time.
+func (e *Emitter) emitStrictGuard(info *types.StructInfo) {
+	e.emitBlankLine()
+	e.emitComment(fmt.Sprintf("Compile-time guard (doppelgen --strict): if this line fails to compile, %s changed after", info.Name))
+	e.emitComment("this file was generated, so Clone() is stale. Regenerate with:")
+	e.emitComment("\t" + info.Regen)
+	e.emitRaw("var _ = struct {")
+	e.indent++
+	for _, f := range info.GuardFields {
+		if f.Embedded {
+			e.emitRaw(f.Type)
+		} else {
+			e.emitRaw(f.Name + " " + f.Type)
+		}
+	}
+	e.indent--
+	e.emitRaw(fmt.Sprintf("}(%s{})", info.Name))
 }
 
 // -------------------------------------------- Field Clone Logic --------------------------------------------

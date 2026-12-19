@@ -233,6 +233,12 @@ func (e *Emitter) emitCloneMethod(info *types.StructInfo) error {
 	// Return statement.
 	e.emitBlankLine()
 	e.emitLine("// Construct and return the clone.")
+	if info.CopyBase {
+		e.emitCopyBaseReturn(info, fieldVars)
+		e.indent--
+		e.emitRaw("}")
+		return nil
+	}
 	e.emitRaw(fmt.Sprintf("return &%s{", info.Name))
 	e.indent++
 
@@ -251,6 +257,23 @@ func (e *Emitter) emitCloneMethod(info *types.StructInfo) error {
 	e.emitRaw("}")
 
 	return nil
+}
+
+// emitCopyBaseReturn ends Clone() for --copy-base: the clone starts as a copy of *x, then every
+// field this file knows is set. A field added to the struct after generation is copied by
+// assignment (shared if it is a pointer, slice or map) instead of zeroed.
+func (e *Emitter) emitCopyBaseReturn(info *types.StructInfo, fieldVars map[string]string) {
+	e.emitLine("// Start from a copy of x (--copy-base): a field added after this file was generated")
+	e.emitLine("// is copied by assignment instead of zeroed. Regenerate to deep-copy it.")
+	e.emitRaw("c := *x")
+	for _, field := range info.Fields {
+		if field.Directive.Skip {
+			e.emitRaw(fmt.Sprintf("c.%s = *new(%s) // doppel:\"-\"", field.Name, field.TypeExpr))
+			continue
+		}
+		e.emitRaw(fmt.Sprintf("c.%s = %s", field.Name, fieldVars[field.Name]))
+	}
+	e.emitRaw("return &c, nil")
 }
 
 // -------------------------------------------- Strict Guard --------------------------------------------

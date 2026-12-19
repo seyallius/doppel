@@ -62,6 +62,7 @@ type StructInfo struct {
 	File        string       // source file path
 	Source      string       // source path for the generated "// Source:" header, relative to the module root
 	Imports     []ImportSpec // imports of the source file, so generated tests can name the field types
+	CopyBase    bool         // start Clone() from a copy of the struct, so a field it does not know is copied, not zeroed (--copy-base)
 	Strict      bool         // emit a compile-time guard that breaks the build when the struct changes (--strict)
 	Regen       string       // command that regenerates this file, named in the guard's comment
 	GuardFields []GuardField // every field, exported or not, as declared; the guard must list them all
@@ -97,6 +98,7 @@ type GeneratorConfig struct {
 	Tag        string   // tag key (default: "doppel")
 	ModuleRoot string   // optional override for Go module root auto-detection
 	Strict     []string // types that get the compile-time guard; "*" means every generated type
+	CopyBase   []string // types whose Clone() starts from a copy of the struct; "*" means every generated type
 	Check      bool     // write nothing; fail if any generated file differs from what is on disk
 }
 

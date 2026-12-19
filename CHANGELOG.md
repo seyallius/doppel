@@ -12,6 +12,7 @@
 
 ### Added
 
+- `--copy-base` makes `Clone()` start from a copy of the struct (`c := *x`) and overwrite only the fields doppelgen handles, so a field added after generation is copied by assignment instead of zeroed. `--copy-base=A,B` applies to the named types, a bare `--copy-base` to every type of the run; `--copy-base=X` for a type not being generated is an error. Off by default: without it generated output is unchanged. Trade-offs: a new pointer, slice or map field is shared with the original until regenerated, unexported fields are copied too (`go vet` flags a struct with a lock), and `doppel:"-"` fields are set to zero explicitly. The stale-clone tests, `--strict` and `--check` still apply. The regenerate command printed by the tests includes the flag.
 - `doppel:"cloneany"` deep-copies a field of type `any` or `interface{}` with `util.CloneAny`, so no `Clone<Struct><Field>` function has to be written. It is a generation error on any other type. Generated code needs doppel with this tag in `go.mod`; an older `doppelgen` treats the unknown tag as `deep`.
 
 ## v1.7.0

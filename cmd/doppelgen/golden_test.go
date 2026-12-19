@@ -28,11 +28,13 @@ func TestGolden_GeneratedOutputIsUnchanged(t *testing.T) {
 		name, src string
 		pkgs      []string // relative to the copied tree
 		strict    []string
+		copyBase  []string
 	}{
 		{name: "complex", src: "testdata/complex", pkgs: []string{"object", "object/auth"}},
 		{name: "named", src: "testdata/golden/named", pkgs: []string{"object"}},
 		{name: "stale", src: "testdata/golden/stale", pkgs: []string{"."}},
 		{name: "stale_strict", src: "testdata/golden/stale", pkgs: []string{"."}, strict: []string{"App", "Base"}},
+		{name: "stale_copybase", src: "testdata/golden/stale", pkgs: []string{"."}, copyBase: []string{"*"}},
 		{name: "pointers", src: "testdata/golden/pointers", pkgs: []string{"object", "other"}},
 		{name: "limits", src: "testdata/golden/limits", pkgs: []string{"obj", "pt"}},
 		{name: "misc", src: "testdata/golden/misc", pkgs: []string{"."}},
@@ -41,7 +43,7 @@ func TestGolden_GeneratedOutputIsUnchanged(t *testing.T) {
 		t.Run(c.name, func(t *testing.T) {
 			dir := t.TempDir()
 			before := copyTree(t, c.src, dir)
-			cfg := &types.GeneratorConfig{Tag: "doppel", Strict: c.strict}
+			cfg := &types.GeneratorConfig{Tag: "doppel", Strict: c.strict, CopyBase: c.copyBase}
 			for _, p := range c.pkgs {
 				cfg.Packages = append(cfg.Packages, filepath.Join(dir, p))
 			}

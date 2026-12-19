@@ -28,6 +28,7 @@ func newRootCmd() *cobra.Command {
 		tag        string
 		moduleRoot string
 		strict     []string
+		copyBase   []string
 		check      bool
 	)
 
@@ -54,14 +55,17 @@ Cross-package support:
 				Packages:   packages,
 				ModuleRoot: moduleRoot,
 				Strict:     strict,
+				CopyBase:   copyBase,
 				Check:      check || envTrue("DOPPELGEN_CHECK"),
 			}
 			if cfg.Check && cfg.Preview {
 				return fmt.Errorf("--check and --preview cannot be combined: --check writes nothing and prints nothing")
 			}
-			for _, name := range strict {
-				if name != "*" && !isValidGoIdent(name) {
-					return fmt.Errorf("invalid --strict type name %q: must be a valid Go identifier", name)
+			for flagName, names := range map[string][]string{"strict": strict, "copy-base": copyBase} {
+				for _, name := range names {
+					if name != "*" && !isValidGoIdent(name) {
+						return fmt.Errorf("invalid --%s type name %q: must be a valid Go identifier", flagName, name)
+					}
 				}
 			}
 
@@ -93,6 +97,11 @@ Cross-package support:
 		"Add a compile-time guard that stops the build when the struct changes after Clone() was generated.\n"+
 			"Bare --strict guards every generated type; --strict=A,B guards only those (the value needs the '=').")
 	cmd.Flags().Lookup("strict").NoOptDefVal = "*"
+	cmd.Flags().StringSliceVar(&copyBase, "copy-base", nil,
+		"Start Clone() from a copy of the struct (c := *x) and overwrite only the fields it handles, so a field added\n"+
+			"after generation is copied by assignment instead of zeroed. Bare --copy-base applies to every generated type;\n"+
+			"--copy-base=A,B only to those (the value needs the '='). Unexported fields are copied too.")
+	cmd.Flags().Lookup("copy-base").NoOptDefVal = "*"
 	cmd.Flags().StringVar(&moduleRoot, "module-root", "",
 		"Override the Go module root directory. Defaults to auto-detection by walking up from --package until go.mod is found.\n"+
 			"Use this when go.mod is not in a parent of --package, or when running in unusual project layouts.")

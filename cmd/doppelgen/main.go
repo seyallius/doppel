@@ -6,6 +6,7 @@
 //	doppelgen --type=User,Order --package=mypackage --output=./generated
 //	doppelgen --type=User --preview
 //	doppelgen --type=User,Order --strict=User   # go build fails if User changes before regenerating
+//	doppelgen --type=User,Order --copy-base     # Clone() starts from c := *x, so a new field is copied, not zeroed
 //	doppelgen --type=User,Order --check         # write nothing; exit 1 if a generated file is stale (CI)
 //	doppelgen --package=. --output=./
 //	doppelgen --package=./models --module-root=/home/user/project
@@ -133,7 +134,14 @@ func run(cfg *types.GeneratorConfig) error {
 			return fmt.Errorf("--strict names %q, which is not one of the types being generated", name)
 		}
 	}
+	copyAll := slices.Contains(cfg.CopyBase, "*")
+	for _, name := range cfg.CopyBase {
+		if name != "*" && !slices.ContainsFunc(slices.Collect(maps.Values(filtered)), func(i *types.StructInfo) bool { return i.Name == name }) {
+			return fmt.Errorf("--copy-base names %q, which is not one of the types being generated", name)
+		}
+	}
 	for _, info := range filtered {
+		info.CopyBase = copyAll || slices.Contains(cfg.CopyBase, info.Name)
 		info.Source = relSourcePath(moduleRoot, info.File)
 		info.Regen = regen
 		info.Strict = strictAll || slices.Contains(cfg.Strict, info.Name)
@@ -347,6 +355,11 @@ func regenCommand(cfg *types.GeneratorConfig, moduleRoot string) string {
 			args = append(args, "--strict")
 		} else if len(cfg.Strict) > 0 {
 			args = append(args, "--strict="+strings.Join(cfg.Strict, ","))
+		}
+		if slices.Contains(cfg.CopyBase, "*") {
+			args = append(args, "--copy-base")
+		} else if len(cfg.CopyBase) > 0 {
+			args = append(args, "--copy-base="+strings.Join(cfg.CopyBase, ","))
 		}
 		if cfg.Tag != "" && cfg.Tag != "doppel" {
 			args = append(args, "--tag="+cfg.Tag)

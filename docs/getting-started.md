@@ -206,6 +206,29 @@ The trade-off: every branch that touches a strict struct stops compiling until
 silently missing field is a security or data bug. A change of a `doppel` tag does not
 change the struct's type, so only the generated tests catch that.
 
+### Copying new fields instead of zeroing them (`--copy-base`)
+
+By default `Clone()` builds a new struct from the fields it knew at generation time, so a
+field added later and not yet regenerated comes out as its zero value. With `--copy-base` the
+clone starts as a copy of the struct (`c := *x`) and only the fields doppelgen handles are
+overwritten, so the new field is copied by assignment:
+
+```go
+//go:generate go tool doppelgen --copy-base=Application --type=Application,Menu
+```
+
+`--copy-base=A,B` applies to the named types, a bare `--copy-base` to every type of the run
+(write the list with `=`). Off by default; without it generated output is unchanged.
+
+The trade-offs:
+
+- A new pointer, slice or map field is *shared* between the original and the clone until you
+  regenerate: nothing breaks visibly, but a change shows up in both. The `FieldsUpToDate` test,
+  `--strict` and `--check` still report the stale clone, so keep them on.
+- `doppel:"-"` fields are set to their zero value explicitly, as before.
+- Unexported fields are copied too (the default never touches them). A struct holding a
+  `sync.Mutex` is flagged by `go vet` (copylocks); leave `--copy-base` off for such a type.
+
 ### Generated test files
 
 Alongside each `*.clone_gen.go` file, doppelgen also produces a companion
@@ -247,6 +270,7 @@ go test ./...
 | `-o, --output`  | Output directory for generated files (locked when using multiple `--package`) | *(package directory)*  |
 | `--preview`     | Print generated code to stdout without writing files                          | `false`                |
 | `--strict`      | Compile-time guard: `--strict` (all types) or `--strict=A,B` (only those)     | *(off)*                |
+| `--copy-base`   | Start `Clone()` from a copy of the struct: `--copy-base` or `--copy-base=A,B` | *(off)*                |
 | `--check`       | Write nothing; exit non-zero if a generated file is missing or differs (CI)   | *(off)*                |
 | `--tag`         | Struct tag key to look for                                                    | `"doppel"`             |
 

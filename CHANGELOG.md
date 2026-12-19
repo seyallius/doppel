@@ -1,6 +1,10 @@
 # Changelog
 
-## Unreleased
+## v1.6.0
+
+### Changed (read before regenerating)
+
+- This changes `Clone()` code that compiled before. After regenerating, a `*pkg.Type` field needs the pointee's own `Clone()` (generate its package too, as for a by-value field) or, for another module's type, the convention function; until then the package fails with `v.Clone undefined` or `undefined: Clone<Struct><Field>`. Tag the field `doppel:"shallow"` to keep the old sharing on purpose. On `testdata/complex` one field changed.
 
 ### Fixed
 
@@ -9,29 +13,15 @@
   - a named slice or map of another package whose elements are that package's own types (`pt.Items` as `[]Item`): copied element by element;
   - a skipped struct type (own `Clone()`, or `doppel:skip-gen`) with no `Clone() (*T, error)`, such as one that only has a `Clone()` promoted from an embedded type: a `Clone<Struct><Field>` function.
   The generated code of every other field is byte-identical to before; a golden-file test (`testdata/golden_out`) enforces it.
+- An untagged (deep) pointer to a struct of another package (`*auth.PasswordHistory`) was copied by assigning the pointer, so the clone and the original shared the pointee: a deep copy that wasn't one, with no failing test. It is now cloned through the pointee's `Clone()` (`manual.ClonePointer`), like a pointer to a struct of the same package. A pointer to a type from another module uses the `Clone<Struct><Field>` convention function, like a by-value field of such a type.
+- `doppelgen` prints a warning for any other deep field it cannot classify and so copies by assignment (`**T`, `[2]*T`, ...), naming the field and the two ways out: `doppel:"shallow"` to confirm the sharing, or `doppel:"clone"` plus a function. Func and chan fields are not reported.
 
 ### Added
 
 - `--copy-base` makes `Clone()` start from a copy of the struct (`c := *x`) and overwrite only the fields doppelgen handles, so a field added after generation is copied by assignment instead of zeroed. `--copy-base=A,B` applies to the named types, a bare `--copy-base` to every type of the run; `--copy-base=X` for a type not being generated is an error. Off by default: without it generated output is unchanged. Trade-offs: a new pointer, slice or map field is shared with the original until regenerated, unexported fields are copied too (`go vet` flags a struct with a lock), and `doppel:"-"` fields are set to zero explicitly. The stale-clone tests, `--strict` and `--check` still apply. The regenerate command printed by the tests includes the flag.
 - `doppel:"cloneany"` deep-copies a field of type `any` or `interface{}` with `util.CloneAny`, so no `Clone<Struct><Field>` function has to be written. It is a generation error on any other type. Generated code needs doppel with this tag in `go.mod`; an older `doppelgen` treats the unknown tag as `deep`.
-
-## v1.7.0
-
-### Added
-
 - `--check` verifies the generated files without writing anything: it builds each file in memory, compares it byte for byte with the one on disk, and exits non-zero if any is missing or differs, listing them and the regenerate command. It is meant for CI: unlike `--strict` it breaks no one's local build, and it catches what the generated tests cannot (a changed `doppel` tag, a hand-edited generated file, a missing file). `--check` cannot be combined with `--preview`.
 - `DOPPELGEN_CHECK=1 go generate ./...` runs every `//go:generate` directive in check mode as written, with no directive edits. Use it for files written by `go generate`: they embed the directive as their regenerate command, so a direct `doppelgen --check` would report them as differing in that line, and says so in its error. Set it to `0` or `false` to turn it off.
-
-## v1.6.0
-
-### Fixed
-
-- An untagged (deep) pointer to a struct of another package (`*auth.PasswordHistory`) was copied by assigning the pointer, so the clone and the original shared the pointee: a deep copy that wasn't one, with no failing test. It is now cloned through the pointee's `Clone()` (`manual.ClonePointer`), like a pointer to a struct of the same package. A pointer to a type from another module uses the `Clone<Struct><Field>` convention function, like a by-value field of such a type.
-- `doppelgen` prints a warning for any other deep field it cannot classify and so copies by assignment (`**T`, `[2]*T`, ...), naming the field and the two ways out: `doppel:"shallow"` to confirm the sharing, or `doppel:"clone"` plus a function. Func and chan fields are not reported.
-
-### Changed (read before regenerating)
-
-- This changes `Clone()` code that compiled before. After regenerating, a `*pkg.Type` field needs the pointee's own `Clone()` (generate its package too, as for a by-value field) or, for another module's type, the convention function; until then the package fails with `v.Clone undefined` or `undefined: Clone<Struct><Field>`. Tag the field `doppel:"shallow"` to keep the old sharing on purpose. On `testdata/complex` one field changed.
 
 ## v1.5.0
 

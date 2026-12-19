@@ -109,7 +109,7 @@ boilerplate from Step 2.
 Install it as a tool of your module, pinned to a version (Go 1.24+):
 
 ```bash
-go get -tool github.com/seyallius/doppel/cmd/doppelgen@v1.7.0
+go get -tool github.com/seyallius/doppel/cmd/doppelgen@v1.6.0
 ```
 
 `go mod tidy` then keeps the generator's dependencies in `go.sum`. With a plain

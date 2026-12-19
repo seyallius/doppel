@@ -106,6 +106,15 @@ func resolveTypeCategoryWithAliases(fi *types.FieldInfo, aliases primitiveAliasM
 			fi.PointedToType = inner
 			fi.PointedToIsPrimitiveAlias = true
 			fi.PointedToUnderlyingType = aliases[inner]
+		case isSelectorType(inner):
+			// *pkg.Type: deep-copied through the pointee's Clone(), or through a
+			// convention function when the package is from another module.
+			fi.PointedToType = inner
+			if fi.IsThirdParty {
+				fi.TypeCategory = types.CatThirdPartyPtrStruct
+			} else {
+				fi.TypeCategory = types.CatPtrStruct
+			}
 		default:
 			fi.TypeCategory = types.CatUnknown
 		}

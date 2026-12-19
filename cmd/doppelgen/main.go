@@ -136,6 +136,8 @@ func run(cfg *types.GeneratorConfig) error {
 		info.Strict = strictAll || slices.Contains(cfg.Strict, info.Name)
 	}
 
+	warnSharedFields(sortedKeys, filtered)
+
 	// ── Step 6: Generate Clone() methods ──────────────────────────────────
 	for _, typeName := range sortedKeys {
 		info := filtered[typeName]
@@ -213,6 +215,35 @@ func determineOutputDirectory(cfg *types.GeneratorConfig, info *types.StructInfo
 	}
 	// Fallback (should rarely happen if parser populates info.File correctly)
 	return "."
+}
+
+// warnSharedFields prints a warning for each field that a deep copy would leave sharing
+// memory with the original: a type the generator could not classify (nested pointer, array of
+// pointers, ...) is copied by plain assignment. Func and chan types are left out; sharing those
+// is what anyone expects.
+func warnSharedFields(keys []string, structs types.TypeInfo) {
+	for _, key := range keys {
+		info := structs[key]
+		for _, f := range info.Fields {
+			if f.TypeCategory != types.CatUnknown || !f.Directive.Deep {
+				continue
+			}
+			t := f.TypeExpr
+			if t == "" {
+				t = f.Type
+			}
+			if strings.HasPrefix(t, "func") || strings.HasPrefix(t, "chan") || strings.HasPrefix(t, "<-chan") {
+				continue
+			}
+			if !strings.ContainsAny(t, "*") && !strings.Contains(t, "[]") && !strings.Contains(t, "map[") {
+				continue // arrays and values of plain types copy by assignment
+			}
+			_, _ = fmt.Fprintf(os.Stderr,
+				"doppelgen: warning: %s.%s (%s) is copied by assignment, so the clone shares it with the original; "+
+					"tag it doppel:\"shallow\" to confirm that, or doppel:\"clone\" and write Clone%s%s\n",
+				info.Name, f.Name, t, info.Name, f.Name)
+		}
+	}
 }
 
 // checkPackageDir returns an error when --package names no directory. A relative --package

@@ -19,10 +19,13 @@ func TestParseProject_NamedNonStructTypes(t *testing.T) {
 	root := t.TempDir()
 	for name, content := range map[string]string{
 		"go.mod":               "module example.com/m\n\ngo 1.25\n",
-		"pipeline/types/pt.go": "package pt\n\ntype Status string\ntype Shape interface{ Area() float64 }\ntype Tags []string\n",
+		"pipeline/types/pt.go": "package pt\n\ntype Status string\ntype Shape interface{ Area() float64 }\ntype Tags []string\ntype Item struct{ N int }\n",
 		"object/o.go": `package object
 
-import "example.com/m/pipeline/types"
+import (
+	"example.com/m/pipeline/types"
+	"example.com/other"
+)
 
 type Names []string
 
@@ -34,6 +37,8 @@ type T struct {
 	N  Names
 	P  *pt.Status
 	E  []pt.Status
+	I  *pt.Item
+	X  *other.Conn
 }
 `,
 	} {
@@ -75,6 +80,10 @@ type T struct {
 	check("P category", fields["P"].TypeCategory, types.CatPtrPrimitive)
 	check("P underlying", fields["P"].PointedToUnderlyingType, "string")
 	check("E elem alias", fields["E"].ElemIsPrimitiveAlias, true)
+	// A pointer to a struct of another package is cloned through the pointee, never assigned.
+	check("I category", fields["I"].TypeCategory, types.CatPtrStruct)
+	check("I pointee", fields["I"].PointedToType, "pt.Item")
+	check("X category", fields["X"].TypeCategory, types.CatThirdPartyPtrStruct)
 
 	// Directory "types", package "pt": the alias must be recorded so generated files resolve pt.
 	var alias string

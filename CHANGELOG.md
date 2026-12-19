@@ -1,5 +1,16 @@
 # Changelog
 
+## v1.6.0
+
+### Fixed
+
+- An untagged (deep) pointer to a struct of another package (`*auth.PasswordHistory`) was copied by assigning the pointer, so the clone and the original shared the pointee: a deep copy that wasn't one, with no failing test. It is now cloned through the pointee's `Clone()` (`manual.ClonePointer`), like a pointer to a struct of the same package. A pointer to a type from another module uses the `Clone<Struct><Field>` convention function, like a by-value field of such a type.
+- `doppelgen` prints a warning for any other deep field it cannot classify and so copies by assignment (`**T`, `[2]*T`, ...), naming the field and the two ways out: `doppel:"shallow"` to confirm the sharing, or `doppel:"clone"` plus a function. Func and chan fields are not reported.
+
+### Changed (read before regenerating)
+
+- This changes `Clone()` code that compiled before. After regenerating, a `*pkg.Type` field needs the pointee's own `Clone()` (generate its package too, as for a by-value field) or, for another module's type, the convention function; until then the package fails with `v.Clone undefined` or `undefined: Clone<Struct><Field>`. Tag the field `doppel:"shallow"` to keep the old sharing on purpose. On `testdata/complex` one field changed.
+
 ## v1.5.0
 
 ### Added

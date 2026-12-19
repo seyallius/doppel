@@ -71,6 +71,14 @@ Tags []string `doppel:"deep"`
 The code generator emits calls to `manual.CloneSlice`, `manual.CloneMap`, or
 `manual.ClonePointer` depending on the field type.
 
+A pointer to a struct (`*Address`, `*auth.Role`) is cloned through the pointee's
+`Clone()`, so that struct needs one: generate it too, also when it lives in another
+package of your module. For a type from another module, write the
+`Clone<StructName><FieldName>` convention function. To share the pointer on purpose,
+tag it `doppel:"shallow"`. A field type the generator cannot classify (`**T`,
+`[2]*T`) is copied by assignment and shares memory with the original; doppelgen
+warns about it when generating.
+
 ## `doppel:"clone"` — Custom clone function
 
 Instructs the code generator to call a **convention-named** function instead

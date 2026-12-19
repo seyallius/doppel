@@ -34,6 +34,7 @@ func TestGolden_GeneratedOutputIsUnchanged(t *testing.T) {
 		{name: "stale", src: "testdata/golden/stale", pkgs: []string{"."}},
 		{name: "stale_strict", src: "testdata/golden/stale", pkgs: []string{"."}, strict: []string{"App", "Base"}},
 		{name: "pointers", src: "testdata/golden/pointers", pkgs: []string{"object", "other"}},
+		{name: "limits", src: "testdata/golden/limits", pkgs: []string{"obj", "pt"}},
 		{name: "misc", src: "testdata/golden/misc", pkgs: []string{"."}},
 	}
 	for _, c := range cases {

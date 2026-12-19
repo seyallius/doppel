@@ -2,6 +2,14 @@
 
 ## Unreleased
 
+### Fixed
+
+- Three by-value field types that were taken for structs, and so generated `x.Field.Clone()` code that did not compile, are now settled with the Go type checker (`go/types`, loaded only when such a field exists; if the package cannot be loaded the old behaviour remains):
+  - a type defined on an imported type (`type Wrapped ext.Status`): assigned when it is a string, int..., a `Clone<Struct><Field>` function when it is a struct;
+  - a named slice or map of another package whose elements are that package's own types (`pt.Items` as `[]Item`): copied element by element;
+  - a skipped struct type (own `Clone()`, or `doppel:skip-gen`) with no `Clone() (*T, error)`, such as one that only has a `Clone()` promoted from an embedded type: a `Clone<Struct><Field>` function.
+  The generated code of every other field is byte-identical to before; a golden-file test (`testdata/golden_out`) enforces it.
+
 ### Added
 
 - `doppel:"cloneany"` deep-copies a field of type `any` or `interface{}` with `util.CloneAny`, so no `Clone<Struct><Field>` function has to be written. It is a generation error on any other type. Generated code needs doppel with this tag in `go.mod`; an older `doppelgen` treats the unknown tag as `deep`.

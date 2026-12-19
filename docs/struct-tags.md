@@ -167,13 +167,23 @@ Func and chan fields keep their zero value in `Test<Type>_Clone_DeepEqual`:
 `Test<Type>_Clone_CopiesEveryField` still gives a chan field a value; it leaves
 func fields unchecked.
 
-Not resolved yet, so still treated as structs (they need `doppel:"shallow"` or
-`doppel:"-"`):
+Where the generator cannot tell from the source what a by-value field's type is, it asks the
+Go type checker (it runs `go list` on the package, so the package's dependencies must be
+resolvable). That settles:
 
-- a type defined on an imported type, such as `type Wrapped ext.Status`, when
-  tagged `empty` or left untagged;
-- a named slice or map from another package whose elements are that package's own
-  types, such as `pt.Items` defined as `[]Item`, when left untagged.
+- a type defined on an imported type: `type Wrapped ext.Status` is a string and is assigned,
+  `type Conn ext.Conn` is a struct and needs a `Clone<Struct><Field>` function (it does not
+  inherit the other type's methods);
+- a named slice or map from another package whose elements are that package's own types
+  (`pt.Items` defined as `[]Item`), which is copied element by element;
+- a by-value field whose struct type is not generated (it has its own `Clone()` or the
+  `doppel:skip-gen` comment) and has no `Clone() (*T, error)`, for instance one that only gets
+  `Clone()` promoted from an embedded type, which returns the embedded type: it needs a
+  `Clone<Struct><Field>` function instead of a call that would not compile.
+
+Only fields that generated code which did not compile are affected; every other field keeps
+the output it had. If the package cannot be loaded, the generator falls back to treating such
+a field as a struct, as before.
 
 ## Using tags with `doppelgen`
 

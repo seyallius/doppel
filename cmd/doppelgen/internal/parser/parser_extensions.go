@@ -383,7 +383,7 @@ func parsePackageFilesWithResolver(
 	for _, f := range pkg.Files {
 		files = append(files, f)
 	}
-	return parseASTFilesWithResolver(fset, files, tagKey, resolver)
+	return parseASTFilesWithResolver(fset, files, tagKey, resolver, newTypedPkg(dir))
 }
 
 // parseASTFilesWithResolver iterates over a slice of AST files, extracts struct declarations, resolves tags,
@@ -399,6 +399,7 @@ func parseASTFilesWithResolver(
 	files []*ast.File,
 	tagKey string,
 	resolver *TypeResolver,
+	typed *typedPkg,
 ) (*ParseResult, error) {
 	result := &ParseResult{
 		Structs: make(types.TypeInfo),
@@ -415,6 +416,37 @@ func parseASTFilesWithResolver(
 
 	primitiveAliases := collectPrimitiveAliases(files)
 	localNamed := collectNamedTypes(files)
+	localStructs := collectStructNames(files)
+	isKnownStruct := func(fi *types.FieldInfo) bool {
+		if !isSelectorType(fi.Type) {
+			return localStructs[fi.Type]
+		}
+		if resolver == nil || fi.ImportPath == "" || fi.IsThirdParty {
+			return false
+		}
+		pr, err := resolver.GetOrParse(fi.ImportPath, tagKey)
+		if err != nil {
+			return true // cannot look inside: keep the classification
+		}
+		_, ok := pr.Structs[fi.Type[strings.Index(fi.Type, ".")+1:]]
+		return ok
+	}
+
+	skippedStruct := func(fi *types.FieldInfo) bool {
+		if !isSelectorType(fi.Type) {
+			info, ok := result.Structs[fi.Type]
+			return ok && info.Skip
+		}
+		if resolver == nil || fi.ImportPath == "" || fi.IsThirdParty {
+			return false
+		}
+		pr, err := resolver.GetOrParse(fi.ImportPath, tagKey)
+		if err != nil {
+			return false
+		}
+		info, ok := pr.Structs[fi.Type[strings.Index(fi.Type, ".")+1:]]
+		return ok && info.Skip
+	}
 
 	// Collect all method declarations to detect existing Clone() methods.
 	existingCloneTypes := collectExistingCloneMethods(files)
@@ -496,6 +528,7 @@ func parseASTFilesWithResolver(
 					for i := range fieldInfos {
 						resolveTypeCategoryWithAliases(&fieldInfos[i], aliases)
 						refineNamedType(&fieldInfos[i], named, aliases)
+						settleField(&fieldInfos[i], typeName, typed, aliases, isKnownStruct)
 					}
 					structInfo.Fields = append(structInfo.Fields, fieldInfos...)
 				}
@@ -505,5 +538,34 @@ func parseASTFilesWithResolver(
 		}
 	}
 
+	// A by-value field of a skipped struct type needs a Clone() of the right signature.
+	for _, info := range result.Structs {
+		if info.Skip {
+			continue
+		}
+		for i := range info.Fields {
+			settlePromoted(&info.Fields[i], info.Name, typed, skippedStruct)
+		}
+	}
+
 	return result, nil
+}
+
+// collectStructNames returns the names of the struct types the files declare.
+func collectStructNames(files []*ast.File) map[string]bool {
+	names := map[string]bool{}
+	for _, file := range files {
+		for _, decl := range file.Decls {
+			if gd, ok := decl.(*ast.GenDecl); ok && gd.Tok == token.TYPE {
+				for _, spec := range gd.Specs {
+					if ts, ok := spec.(*ast.TypeSpec); ok {
+						if _, isStruct := ts.Type.(*ast.StructType); isStruct {
+							names[ts.Name.Name] = true
+						}
+					}
+				}
+			}
+		}
+	}
+	return names
 }

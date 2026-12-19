@@ -11,6 +11,7 @@
 //	doppel:"clone"    Emit a deep clone for this field (generator will produce custom logic).
 //	doppel:"deep"     Explicit deep copy (default behavior).
 //	doppel:"empty"    Produce empty-but-non-nil value for collections and pointers.
+//	doppel:"cloneany" Deep-copy an any / interface{} field with util.CloneAny.
 //
 // Usage in struct definitions:
 //
@@ -57,16 +58,22 @@ const (
 	//   - *Struct → &Struct{}
 	// Primitive types ignore this tag (assignment is already non-nil).
 	TagEmpty TagValue = "empty"
+
+	// TagCloneAny deep-copies a field of type any / interface{} with util.CloneAny,
+	// so no Clone<Struct><Field> function has to be written. It handles JSON-like
+	// payloads (maps, slices, scalars); anything else makes Clone() return an error.
+	TagCloneAny TagValue = "cloneany"
 )
 
 // TagDirective represents the parsed result of a doppel struct tag.
 // Each boolean field is mutually exclusive — at most one will be true.
 type TagDirective struct {
-	Skip    bool // doppel:"-" — exclude from clone
-	Shallow bool // doppel:"shallow" — shared reference
-	Deep    bool // doppel:"deep" or default — full deep copy
-	Clone   bool // doppel:"clone" — user-provided clone function
-	Empty   bool // doppel:"empty" — empty-but-non-nil for collections/pointers
+	Skip     bool // doppel:"-" — exclude from clone
+	Shallow  bool // doppel:"shallow" — shared reference
+	Deep     bool // doppel:"deep" or default — full deep copy
+	Clone    bool // doppel:"clone" — user-provided clone function
+	Empty    bool // doppel:"empty" — empty-but-non-nil for collections/pointers
+	CloneAny bool // doppel:"cloneany" — util.CloneAny on an any / interface{} field
 }
 
 // -------------------------------------------- Public API --------------------------------------------
@@ -75,7 +82,7 @@ type TagDirective struct {
 // Returns TagDeep as default for empty or unrecognized values.
 func ParseTagValue(raw string) TagValue {
 	switch TagValue(raw) {
-	case TagSkip, TagShallow, TagClone, TagDeep, TagEmpty:
+	case TagSkip, TagShallow, TagClone, TagDeep, TagEmpty, TagCloneAny:
 		return TagValue(raw)
 	default:
 		return TagDeep
@@ -99,6 +106,8 @@ func ParseTag(tagValue string) TagDirective {
 		return TagDirective{Deep: true}
 	case TagEmpty:
 		return TagDirective{Empty: true}
+	case TagCloneAny:
+		return TagDirective{CloneAny: true}
 	default:
 		return TagDirective{Deep: true}
 	}

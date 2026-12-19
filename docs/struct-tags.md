@@ -15,6 +15,7 @@ handled during cloning. Tags are consumed by the code generator
 | `doppel:"deep"`    | Explicit deep copy (same as default).                         |
 | `doppel:"clone"`   | Emit a deep clone using a convention-based clone function.    |
 | `doppel:"empty"`   | Produce empty-but-non-nil for collections and pointers.       |
+| `doppel:"cloneany"`| Deep-copy an `any` / `interface{}` field with `util.CloneAny`. |
 
 > **Tip:** `doppelgen` parses these tags at code-generation time — no
 > reflection is used at runtime.
@@ -95,6 +96,22 @@ func CloneUserProfile(src *Profile) (*Profile, error) {
     // custom clone logic here
 }
 ```
+
+## `doppel:"cloneany"` — Deep copy of an `any` field
+
+An untagged `any` field needs a `Clone<Struct><Field>` function you write yourself. For JSON-like
+payloads (maps, slices, strings, numbers), tag it `cloneany` and the generated `Clone()` calls
+`util.CloneAny` instead:
+
+```go
+type Doc struct {
+    Meta any `doppel:"cloneany"` // → util.CloneAny(x.Meta)
+}
+```
+
+Only `any` and `interface{}` are accepted; any other type is a generation error (use `clone`).
+`CloneAny` returns an error for values it cannot copy (custom structs, defined slice or map
+types), which `Clone()` passes on; use `clone` with `util.CloneAnyViaJSON` for those.
 
 ## `doppel:"empty"` — Empty-but-non-nil
 

@@ -1,5 +1,11 @@
 # Changelog
 
+## Unreleased
+
+### Added
+
+- `doppel:"cloneany"` deep-copies a field of type `any` or `interface{}` with `util.CloneAny`, so no `Clone<Struct><Field>` function has to be written. It is a generation error on any other type. Generated code needs doppel with this tag in `go.mod`; an older `doppelgen` treats the unknown tag as `deep`.
+
 ## v1.7.0
 
 ### Added

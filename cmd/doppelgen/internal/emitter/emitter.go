@@ -168,6 +168,9 @@ func (e *Emitter) collectImports(info *types.StructInfo) {
 			e.addImport(field.ValueImportPath)
 		}
 
+		if field.Directive.CloneAny {
+			e.addImport("github.com/seyallius/doppel/util")
+		}
 		switch field.TypeCategory {
 		case types.CatSlice, types.CatMap, types.CatPtrPrimitive, types.CatPtrStruct:
 			needsManual = true
@@ -297,6 +300,9 @@ func (e *Emitter) emitFieldClone(field types.FieldInfo, structName string, field
 	case field.Directive.Clone:
 		return e.emitCloneTagField(field, structName, varName)
 
+	case field.Directive.CloneAny:
+		return e.emitCloneAnyField(field, structName, varName)
+
 	default:
 		// Deep (default).
 		return e.emitDeepField(field, structName, varName)
@@ -344,6 +350,22 @@ func (e *Emitter) emitCloneTagField(field types.FieldInfo, structName string, va
 	e.indent--
 	e.emitRaw("}")
 
+	return nil
+}
+
+// emitCloneAnyField copies an any / interface{} field with util.CloneAny.
+func (e *Emitter) emitCloneAnyField(field types.FieldInfo, structName string, varName string) error {
+	if !isEmptyInterface(field) {
+		return fmt.Errorf("%s.%s: tag cloneany needs a field of type any or interface{}, not %s; use clone with a Clone%s%s function",
+			structName, field.Name, field.Type, structName, field.Name)
+	}
+	e.emitLine(fmt.Sprintf("// Field: %s (tag: cloneany) — util.CloneAny.", field.Name))
+	e.emitRaw(fmt.Sprintf("%s, err := util.CloneAny(x.%s)", varName, field.Name))
+	e.emitRaw("if err != nil {")
+	e.indent++
+	e.emitRaw(fmt.Sprintf("return nil, core.WrapError(%q, err)", structName+"."+field.Name))
+	e.indent--
+	e.emitRaw("}")
 	return nil
 }
 

@@ -104,14 +104,14 @@ The generated tests also catch a stale clone, one whose struct changed after `Cl
 
 Unexported fields are never cloned by doppelgen, so neither test looks at them.
 
-These tests run with `go test`. To fail `go build` instead, see [`--strict`](#stopping-the-build-on-a-stale-clone---strict).
+These tests run with `go test`. To fail `go build` instead, see [`--strict`](#stopping-the-build-on-a-stale-clone---strict); to fail CI, see [`--check`](#checking-generated-files-in-ci---check).
 
 ### Quick start
 
 Install `doppelgen` as a [Go tool](https://go.dev/doc/modules/managing-dependencies#tools) of your module (Go 1.24+), pinned to a version:
 
 ```bash
-go get -tool github.com/seyallius/doppel/cmd/doppelgen@v1.6.0
+go get -tool github.com/seyallius/doppel/cmd/doppelgen@v1.7.0
 ```
 
 Add a directive to any Go file of the package that holds your structs:
@@ -135,6 +135,27 @@ go generate ./...
 ```
 
 Why a tool and not `//go:generate go run github.com/seyallius/doppel/cmd/doppelgen ...`? A `go:generate` comment is not an import, so `go mod tidy` does not see that your module needs the generator. It drops the generator's own dependencies (such as `cobra`) from your `go.sum`, and the next `go generate` fails with `missing go.sum entry`. The `tool` line that `go get -tool` adds to `go.mod` makes the dependency explicit, so `go mod tidy` keeps those entries, and everyone who runs `go generate` uses the same generator version.
+
+### Checking generated files in CI (`--check`)
+
+`doppelgen --check` writes nothing: it builds every file in memory, compares it with the
+file on disk, and exits non-zero (listing the files that are missing or differ, and the
+regenerate command) if any is stale. Unlike `--strict` it never breaks anyone's local build,
+and it catches more than the generated tests do: a changed `doppel` tag, a hand-edited
+generated file, a missing file.
+
+If you generate with `go generate`, check the same way, so each directive runs exactly as
+written:
+
+```bash
+DOPPELGEN_CHECK=1 go generate ./...
+```
+
+The generated files embed the regenerate command, which under `go generate` is the directive
+line itself. A direct `doppelgen --check --type=...` therefore reports files written by
+`go generate` as differing only in that command. Pin the tool version (`go get -tool
+...@vX.Y.Z`) so CI and developers produce identical bytes. `--check` cannot be combined with
+`--preview`. `go generate` stops at the first failing directive of a package.
 
 ### Stopping the build on a stale clone (`--strict`)
 
@@ -173,6 +194,7 @@ If you want full control, install `doppelgen` locally (see [doppelgen installati
 | `--package` | Target package directory, relative to the working directory (can be specified multiple times for multi-package; omit it in `//go:generate`) |
 | `--output`  | Output directory (locked/disallowed when using multiple `--package` flags)   |
 | `--strict`  | `--strict` or `--strict=A,B`: fail `go build` when the struct changes after generation (all types, or only those named) |
+| `--check`   | Write nothing; exit non-zero if a generated file is missing or differs (CI) |
 | `--tag`     | Custom struct tag name (default: doppel)                                     |
 | `--preview` | Print generated code to stdout                                               |
 
@@ -185,7 +207,7 @@ If you want full control, install `doppelgen` locally (see [doppelgen installati
 go get github.com/seyallius/doppel
 
 // Installing doppelgen as a tool of your module (recommended, see Quick start above)
-go get -tool github.com/seyallius/doppel/cmd/doppelgen@v1.6.0
+go get -tool github.com/seyallius/doppel/cmd/doppelgen@v1.7.0
 
 // Or installing the doppelgen binary globally
 go install github.com/seyallius/doppel/cmd/doppelgen@latest

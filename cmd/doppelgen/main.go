@@ -6,12 +6,15 @@
 //	doppelgen --type=User,Order --package=mypackage --output=./generated
 //	doppelgen --type=User --preview
 //	doppelgen --type=User,Order --strict=User   # go build fails if User changes before regenerating
+//	doppelgen --type=User,Order --check         # write nothing; exit 1 if a generated file is stale (CI)
 //	doppelgen --package=. --output=./
 //	doppelgen --package=./models --module-root=/home/user/project
 package main
 
 import (
+	"errors"
 	"fmt"
+	"io/fs"
 	"maps"
 	"os"
 	"path/filepath"
@@ -153,8 +156,35 @@ func run(cfg *types.GeneratorConfig) error {
 		}
 	}
 
-	// ── Step 7: Write files (non-preview mode) ────────────────────────────
+	// ── Step 7: Write files (non-preview mode), or compare them with disk (--check) ─────
 	if !cfg.Preview {
+		var stale []string
+		// emit writes content to path, or in --check mode records the path when the file
+		// is missing or differs.
+		emit := func(path, content string) error {
+			if cfg.Check {
+				shown := relToCwd(path)
+				have, err := os.ReadFile(path)
+				switch {
+				case errors.Is(err, fs.ErrNotExist):
+					stale = append(stale, shown+" (missing)")
+				case err != nil:
+					return fmt.Errorf("read %s: %w", path, err)
+				case string(have) != content:
+					stale = append(stale, shown+" (differs)")
+				}
+				return nil
+			}
+			if err := os.MkdirAll(filepath.Dir(path), 0755); err != nil {
+				return fmt.Errorf("create output directory for %s: %w", path, err)
+			}
+			if err := os.WriteFile(path, []byte(content), 0644); err != nil {
+				return fmt.Errorf("write %s: %w", path, err)
+			}
+			_, _ = fmt.Fprintf(os.Stdout, "  ✓ %s\n", path)
+			return nil
+		}
+
 		for _, typeName := range sortedKeys {
 			info := filtered[typeName]
 			code, genErr := emitter.Generate(info)
@@ -163,32 +193,33 @@ func run(cfg *types.GeneratorConfig) error {
 			}
 
 			outputDirForStruct := determineOutputDirectory(cfg, info)
-			if mkErr := os.MkdirAll(outputDirForStruct, 0755); mkErr != nil {
-				return fmt.Errorf("create output directory for %s: %w", typeName, mkErr)
-			}
 
 			// Use the plain type name (without "pkg." prefix) as the file name.
 			baseName := plainTypeName(typeName)
 			fileName := filepath.Join(outputDirForStruct, fmt.Sprintf("%s.clone_gen.go", strings.ToLower(baseName)))
-
-			if writeErr := os.WriteFile(fileName, []byte(code), 0644); writeErr != nil {
-				return fmt.Errorf("write %s: %w", fileName, writeErr)
+			if err := emit(fileName, code); err != nil {
+				return err
 			}
-			_, _ = fmt.Fprintf(os.Stdout, "  ✓ %s\n", fileName)
 
 			// Generate companion test file.
 			testCode, testErr := emitter.GenerateTest(info, cfg.Tag, regen)
 			if testErr != nil {
 				_, _ = fmt.Fprintf(os.Stderr, "  ⚠ generate test for %s: %v\n", typeName, testErr)
-			} else {
-				testFileName := filepath.Join(outputDirForStruct, fmt.Sprintf("%s.clone_gen_test.go", strings.ToLower(baseName)))
-				if writeErr := os.WriteFile(testFileName, []byte(testCode), 0644); writeErr != nil {
-					return fmt.Errorf("write %s: %w", testFileName, writeErr)
-				}
-				_, _ = fmt.Fprintf(os.Stdout, "  ✓ %s\n", testFileName)
+				continue
+			}
+			testFileName := filepath.Join(outputDirForStruct, fmt.Sprintf("%s.clone_gen_test.go", strings.ToLower(baseName)))
+			if err := emit(testFileName, testCode); err != nil {
+				return err
 			}
 		}
 
+		if cfg.Check {
+			if len(stale) > 0 {
+				return staleError(stale, regen)
+			}
+			_, _ = fmt.Fprintf(os.Stdout, "%d generated file(s) up to date\n", 2*len(sortedKeys))
+			return nil
+		}
 		_, _ = fmt.Fprintf(os.Stdout,
 			"\nGenerated %d Clone() implementation(s) + test file(s)\n",
 			len(sortedKeys))
@@ -215,6 +246,29 @@ func determineOutputDirectory(cfg *types.GeneratorConfig, info *types.StructInfo
 	}
 	// Fallback (should rarely happen if parser populates info.File correctly)
 	return "."
+}
+
+// relToCwd shortens path to be relative to the working directory when it is inside it.
+func relToCwd(path string) string {
+	if wd, err := os.Getwd(); err == nil {
+		if rel, err := filepath.Rel(wd, path); err == nil && !strings.HasPrefix(rel, "..") {
+			return rel
+		}
+	}
+	return path
+}
+
+// staleError describes the files --check found missing or different. Generated files embed the
+// regenerate command, which under go generate is the directive itself, so a file written by go
+// generate only matches when checked the same way; the hint says so when it is not.
+func staleError(stale []string, regen string) error {
+	msg := fmt.Sprintf("%d generated file(s) out of date:\n  %s\nregenerate with:\n  %s",
+		len(stale), strings.Join(stale, "\n  "), regen)
+	if goGenerateDirective() == "" {
+		msg += "\nIf these files were written by go generate, check them the same way, or they differ only in " +
+			"the regenerate command:\n  DOPPELGEN_CHECK=1 go generate ./..."
+	}
+	return errors.New(msg)
 }
 
 // warnSharedFields prints a warning for each field that a deep copy would leave sharing

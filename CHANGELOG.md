@@ -1,5 +1,12 @@
 # Changelog
 
+## v1.7.0
+
+### Added
+
+- `--check` verifies the generated files without writing anything: it builds each file in memory, compares it byte for byte with the one on disk, and exits non-zero if any is missing or differs, listing them and the regenerate command. It is meant for CI: unlike `--strict` it breaks no one's local build, and it catches what the generated tests cannot (a changed `doppel` tag, a hand-edited generated file, a missing file). `--check` cannot be combined with `--preview`.
+- `DOPPELGEN_CHECK=1 go generate ./...` runs every `//go:generate` directive in check mode as written, with no directive edits. Use it for files written by `go generate`: they embed the directive as their regenerate command, so a direct `doppelgen --check` would report them as differing in that line, and says so in its error. Set it to `0` or `false` to turn it off.
+
 ## v1.6.0
 
 ### Fixed

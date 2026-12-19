@@ -97,6 +97,7 @@ type GeneratorConfig struct {
 	Tag        string   // tag key (default: "doppel")
 	ModuleRoot string   // optional override for Go module root auto-detection
 	Strict     []string // types that get the compile-time guard; "*" means every generated type
+	Check      bool     // write nothing; fail if any generated file differs from what is on disk
 }
 
 // GenerationUnit represents a single file to be generated, containing one or more Clone() methods.

@@ -4,6 +4,7 @@ package main
 
 import (
 	"fmt"
+	"os"
 	"sort"
 	"strings"
 
@@ -27,6 +28,7 @@ func newRootCmd() *cobra.Command {
 		tag        string
 		moduleRoot string
 		strict     []string
+		check      bool
 	)
 
 	cmd := &cobra.Command{
@@ -52,6 +54,10 @@ Cross-package support:
 				Packages:   packages,
 				ModuleRoot: moduleRoot,
 				Strict:     strict,
+				Check:      check || envTrue("DOPPELGEN_CHECK"),
+			}
+			if cfg.Check && cfg.Preview {
+				return fmt.Errorf("--check and --preview cannot be combined: --check writes nothing and prints nothing")
 			}
 			for _, name := range strict {
 				if name != "*" && !isValidGoIdent(name) {
@@ -80,6 +86,9 @@ Cross-package support:
 	cmd.Flags().StringVarP(&output, "output", "o", "", "Output directory for generated files (default: package directory, locked for multi-package)")
 	cmd.Flags().BoolVar(&preview, "preview", false, "Print generated code to stdout without writing files")
 	cmd.Flags().StringVar(&tag, "tag", "doppel", "Struct tag key to look for")
+	cmd.Flags().BoolVar(&check, "check", false,
+		"Write nothing; exit non-zero if any generated file is missing or differs from what doppelgen would write.\n"+
+			"Under go generate use DOPPELGEN_CHECK=1 go generate ./... so every directive runs as written.")
 	cmd.Flags().StringSliceVar(&strict, "strict", nil,
 		"Add a compile-time guard that stops the build when the struct changes after Clone() was generated.\n"+
 			"Bare --strict guards every generated type; --strict=A,B guards only those (the value needs the '=').")
@@ -92,6 +101,15 @@ Cross-package support:
 }
 
 // -------------------------------------------- Internal Helpers --------------------------------------------
+
+// envTrue reports whether the environment variable is set to something other than "", "0" or "false".
+func envTrue(name string) bool {
+	switch strings.ToLower(os.Getenv(name)) {
+	case "", "0", "false":
+		return false
+	}
+	return true
+}
 
 // splitComma splits a comma-separated string into a sorted slice of trimmed, non-empty strings.
 // It safely handles extra whitespace and ignores empty segments.

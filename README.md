@@ -111,7 +111,7 @@ These tests run with `go test`. To fail `go build` instead, see [`--strict`](#st
 Install `doppelgen` as a [Go tool](https://go.dev/doc/modules/managing-dependencies#tools) of your module (Go 1.24+), pinned to a version:
 
 ```bash
-go get -tool github.com/seyallius/doppel/cmd/doppelgen@v1.6.0
+go get -tool github.com/seyallius/doppel/cmd/doppelgen@v1.6.1
 ```
 
 Add a directive to any Go file of the package that holds your structs:
@@ -231,7 +231,7 @@ If you want full control, install `doppelgen` locally (see [doppelgen installati
 go get github.com/seyallius/doppel
 
 // Installing doppelgen as a tool of your module (recommended, see Quick start above)
-go get -tool github.com/seyallius/doppel/cmd/doppelgen@v1.6.0
+go get -tool github.com/seyallius/doppel/cmd/doppelgen@v1.6.1
 
 // Or installing the doppelgen binary globally
 go install github.com/seyallius/doppel/cmd/doppelgen@latest

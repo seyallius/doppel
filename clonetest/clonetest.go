@@ -77,7 +77,7 @@ func FieldsUpToDate[T any](t testing.TB, tagKey, regen string, want []Field) {
 }
 
 // CopiesEveryField builds a T whose exported fields are all non-zero, clones it with clone,
-// and fails t for every field that is zero in the clone. Fields tagged skip ("-") or empty
+// and fails t for every field that is zero in the clone. Fields tagged skip ("-"), empty or clone
 // are left out, since Clone() does not copy them by design; shallow fields count as copied.
 // Fields no non-zero value could be built for (a func, an interface nothing here satisfies)
 // are not checked.
@@ -87,6 +87,13 @@ func CopiesEveryField[T any](t testing.TB, clone func(*T) (*T, error), tagKey, r
 	original := new(T)
 	ov := reflect.ValueOf(original).Elem()
 	fill(ov, map[reflect.Type]bool{})
+	// A clone-tagged field is copied by the user's own function, which nothing here can
+	// assume accepts a made-up value: it stays zero, and is not checked.
+	for i := range ov.NumField() {
+		if f := ov.Type().Field(i); f.IsExported() && core.ParseTagValue(f.Tag.Get(tagKey)) == core.TagClone {
+			ov.Field(i).SetZero()
+		}
+	}
 
 	cloned, err := clone(original)
 	if err != nil {

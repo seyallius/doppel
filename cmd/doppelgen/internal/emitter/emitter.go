@@ -6,6 +6,10 @@ package emitter
 import (
 	"bytes"
 	"fmt"
+	"go/ast"
+	"go/format"
+	goparser "go/parser"
+	"go/token"
 	"path/filepath"
 	"sort"
 	"strings"
@@ -20,7 +24,8 @@ import (
 type Emitter struct {
 	buf     bytes.Buffer
 	imports map[string]types.ImportSpec
-	aliases map[string]string // import path → alias the source file uses for it
+	aliases map[string]string  // import path → alias the source file uses for it
+	guard   []types.GuardField // the --strict guard's fields, with source imports renamed where they clash
 	indent  int
 }
 
@@ -135,9 +140,10 @@ func (e *Emitter) collectImports(info *types.StructInfo) {
 	e.aliases = make(map[string]string, len(info.Imports))
 	for _, spec := range info.Imports {
 		e.aliases[spec.Path] = spec.Alias
-		if info.Strict {
-			e.addImport(spec.Path) // the guard names every field's type; imports.Process drops the unused
-		}
+	}
+	e.guard = info.GuardFields
+	if info.Strict {
+		e.guard = e.strictGuardImports(info)
 	}
 
 	needsManual := false
@@ -278,6 +284,92 @@ func (e *Emitter) emitCopyBaseReturn(info *types.StructInfo, fieldVars map[strin
 
 // -------------------------------------------- Strict Guard --------------------------------------------
 
+// doppelPackages are the packages generated code imports under their own name. A source import
+// with the same name (xorm-io/core next to doppel/core) cannot share the file with them.
+var doppelPackages = map[string]string{
+	"core":   "github.com/seyallius/doppel/core",
+	"manual": "github.com/seyallius/doppel/manual",
+	"util":   "github.com/seyallius/doppel/util",
+}
+
+// strictGuardImports adds the source imports the guard's field types use, and no others: an
+// unused one would not compile, and one named like a package the generated code needs
+// (core) would clash with it. Such a package is imported under another name, src<name>, and
+// the guard's types are spelled with it. It returns the guard's fields, renamed accordingly.
+// If a type cannot be read, it adds every source import, as the guard once did.
+func (e *Emitter) strictGuardImports(info *types.StructInfo) []types.GuardField {
+	used, ok := guardQualifiers(info.GuardFields)
+	rename := map[string]string{}
+	for _, spec := range info.Imports {
+		name := spec.Alias
+		if name == "" {
+			name = spec.Path[strings.LastIndex(spec.Path, "/")+1:]
+		}
+		if ok && !used[name] {
+			continue
+		}
+		if own, reserved := doppelPackages[name]; reserved && own != spec.Path {
+			rename[name] = "src" + name
+			e.imports[spec.Path] = types.ImportSpec{Path: spec.Path, Alias: "src" + name}
+			continue
+		}
+		e.addImport(spec.Path)
+	}
+	if len(rename) == 0 {
+		return info.GuardFields
+	}
+	fields := make([]types.GuardField, len(info.GuardFields))
+	for i, f := range info.GuardFields {
+		f.Type = renameQualifiers(f.Type, rename)
+		fields[i] = f
+	}
+	return fields
+}
+
+// guardQualifiers returns the package qualifiers (the "pt" of pt.Name) the guard's field types
+// use. ok is false when a type is not a valid expression.
+func guardQualifiers(fields []types.GuardField) (used map[string]bool, ok bool) {
+	used = map[string]bool{}
+	for _, f := range fields {
+		expr, err := goparser.ParseExpr(f.Type)
+		if err != nil {
+			return nil, false
+		}
+		ast.Inspect(expr, func(n ast.Node) bool {
+			if sel, isSel := n.(*ast.SelectorExpr); isSel {
+				if id, isIdent := sel.X.(*ast.Ident); isIdent {
+					used[id.Name] = true
+				}
+			}
+			return true
+		})
+	}
+	return used, true
+}
+
+// renameQualifiers rewrites the package qualifiers of type expression t by rename.
+func renameQualifiers(t string, rename map[string]string) string {
+	expr, err := goparser.ParseExpr(t)
+	if err != nil {
+		return t
+	}
+	ast.Inspect(expr, func(n ast.Node) bool {
+		if sel, isSel := n.(*ast.SelectorExpr); isSel {
+			if id, isIdent := sel.X.(*ast.Ident); isIdent {
+				if to, found := rename[id.Name]; found {
+					id.Name = to
+				}
+			}
+		}
+		return true
+	})
+	var b bytes.Buffer
+	if err := format.Node(&b, token.NewFileSet(), expr); err != nil {
+		return t
+	}
+	return b.String()
+}
+
 // emitStrictGuard emits a conversion of the struct to an anonymous struct listing every field.
 // Go allows it only when both have the same fields in the same order (tags aside), so adding,
 // removing, retyping or reordering a field stops the package from compiling until Clone() is
@@ -289,7 +381,7 @@ func (e *Emitter) emitStrictGuard(info *types.StructInfo) {
 	e.emitComment("\t" + info.Regen)
 	e.emitRaw("var _ = struct {")
 	e.indent++
-	for _, f := range info.GuardFields {
+	for _, f := range e.guard {
 		if f.Embedded {
 			e.emitRaw(f.Type)
 		} else {

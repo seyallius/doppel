@@ -58,47 +58,50 @@ func GenerateTest(structInfo *types.StructInfo, tagKey, regen string) (string, e
 	e.emitFieldsUpToDateTest(structInfo, tagKey, regen)
 	e.emitBlankLine()
 
-	// Structs with "clone"-tagged fields depend on convention-based functions
-	// that may not exist yet. Emit a notice and a stub test instead of full tests.
-	if e.hasCloneTagFields(structInfo) {
-		e.emitCloneTagStubTest(structInfo)
+	// A struct with "clone"-tagged fields copies them with the user's own functions, so what
+	// a copy of them looks like is not known here: the round-trip and mutation tests are left
+	// out (a note says so) and the clone-tagged fields stay zero in the others.
+	hasClone := e.hasCloneTagFields(structInfo)
+
+	// 1. Nil safety.
+	e.emitNilTest(structInfo)
+	e.emitBlankLine()
+
+	// 2. reflect.DeepEqual round-trip — clone must have identical values to original.
+	if hasClone {
+		e.emitCloneTagNote(structInfo)
 	} else {
-		// 1. Nil safety.
-		e.emitNilTest(structInfo)
-		e.emitBlankLine()
-
-		// 2. reflect.DeepEqual round-trip — clone must have identical values to original.
 		e.emitDeepEqualTest(structInfo)
+	}
+	e.emitBlankLine()
+
+	// 2b. Every field of a fully populated value must come out non-zero.
+	e.emitCopiesEveryFieldTest(structInfo, tagKey, regen)
+
+	// 3. Mutation independence — mutate clone fields and verify original is unaffected,
+	//    then mutate original fields and verify clone is unaffected.
+	//    Only emitted when the struct has deep-copied container fields.
+	if !hasClone && e.hasDeepContainerFields(structInfo) {
 		e.emitBlankLine()
+		e.emitMutationIndependenceTest(structInfo)
+	}
 
-		// 2b. Every field of a fully populated value must come out non-zero.
-		e.emitCopiesEveryFieldTest(structInfo, tagKey, regen)
+	// 4. Skip-field zero values.
+	if e.hasSkipFields(structInfo) {
+		e.emitBlankLine()
+		e.emitSkipTest(structInfo)
+	}
 
-		// 3. Mutation independence — mutate clone fields and verify original is unaffected,
-		//    then mutate original fields and verify clone is unaffected.
-		//    Only emitted when the struct has deep-copied container fields.
-		if e.hasDeepContainerFields(structInfo) {
-			e.emitBlankLine()
-			e.emitMutationIndependenceTest(structInfo)
-		}
+	// 5. Shallow-field reference sharing.
+	if e.hasShallowContainerFields(structInfo) {
+		e.emitBlankLine()
+		e.emitShallowTest(structInfo)
+	}
 
-		// 4. Skip-field zero values.
-		if e.hasSkipFields(structInfo) {
-			e.emitBlankLine()
-			e.emitSkipTest(structInfo)
-		}
-
-		// 5. Shallow-field reference sharing.
-		if e.hasShallowContainerFields(structInfo) {
-			e.emitBlankLine()
-			e.emitShallowTest(structInfo)
-		}
-
-		// 6. Empty-field non-nil assertions.
-		if e.hasEmptyFields(structInfo) {
-			e.emitBlankLine()
-			e.emitEmptyTest(structInfo)
-		}
+	// 6. Empty-field non-nil assertions.
+	if e.hasEmptyFields(structInfo) {
+		e.emitBlankLine()
+		e.emitEmptyTest(structInfo)
 	}
 
 	// Format the generated source.
@@ -285,7 +288,11 @@ func (e *testEmitter) emitFieldsUpToDateTest(info *types.StructInfo, tagKey, reg
 func (e *testEmitter) emitCopiesEveryFieldTest(info *types.StructInfo, tagKey, regen string) {
 	name := utils.ToUpperAtN(0, info.Name)
 	e.emitComment(fmt.Sprintf("Test%s_Clone_CopiesEveryField fails when Clone() leaves a field of a fully", name))
-	e.emitComment(fmt.Sprintf("populated %s zero (fields tagged skip or empty excepted).", info.Name))
+	if e.hasCloneTagFields(info) {
+		e.emitComment(fmt.Sprintf("populated %s zero (fields tagged skip, empty or clone excepted).", info.Name))
+	} else {
+		e.emitComment(fmt.Sprintf("populated %s zero (fields tagged skip or empty excepted).", info.Name))
+	}
 	e.emitRaw(fmt.Sprintf("func Test%s_Clone_CopiesEveryField(t *testing.T) {", name))
 	e.indent++
 	e.emitRaw("t.Parallel()")
@@ -772,38 +779,19 @@ func (e *testEmitter) emitEmptyTest(info *types.StructInfo) {
 	e.emitRaw("}")
 }
 
-// -------------------------------------------- Clone-Tag Stub Test --------------------------------------------
+// -------------------------------------------- Clone-Tag Note --------------------------------------------
 
-// emitCloneTagStubTest emits a minimal test stub for structs that use the "clone" directive.
-func (e *testEmitter) emitCloneTagStubTest(info *types.StructInfo) {
-	e.emitRaw(fmt.Sprintf("func Test%s_Clone_Placeholder(t *testing.T) {", utils.ToUpperAtN(0, info.Name)))
-	e.indent++
-	e.emitRaw("t.Parallel()")
-	e.emitBlankLine()
-
-	var cloneFields []string
+// emitCloneTagNote says which tests a struct with clone-tagged fields does not get, and why.
+func (e *testEmitter) emitCloneTagNote(info *types.StructInfo) {
+	var fields []string
 	for _, field := range info.Fields {
 		if field.Directive.Clone {
-			cloneFields = append(cloneFields, field.Name)
+			fields = append(fields, field.Name)
 		}
 	}
-
-	e.emitComment(fmt.Sprintf("%s uses the 'clone' directive on field(s): %s.", info.Name, strings.Join(cloneFields, ", ")))
-	e.emitComment("The generated Clone() method depends on convention-based clone functions that must be")
-	e.emitComment("provided by the user. Once those functions are implemented, replace this placeholder")
-	e.emitComment("with comprehensive tests for nil safety, round-trip, and mutation independence.")
-	e.emitBlankLine()
-	e.emitComment("Expected function signatures:")
-	for _, field := range info.Fields {
-		if field.Directive.Clone {
-			fnName := fmt.Sprintf("Clone%s%s", info.Name, field.Name)
-			e.emitComment(fmt.Sprintf("  %s(x.%s)", fnName, field.Name))
-		}
-	}
-	e.emitBlankLine()
-	e.emitRaw(`t.Skip("clone-tagged fields require user-provided convention functions")`)
-	e.indent--
-	e.emitRaw("}")
+	e.emitComment(fmt.Sprintf("%s copies %s with your own Clone%s<Field> function(s), whose results this", info.Name, strings.Join(fields, ", "), info.Name))
+	e.emitComment(fmt.Sprintf("generator cannot predict, so Test%s_Clone_DeepEqual and Test%s_Clone_MutationIndependence", utils.ToUpperAtN(0, info.Name), utils.ToUpperAtN(0, info.Name)))
+	e.emitComment("are not generated; the other tests leave those fields zero. Test them where the functions live.")
 }
 
 // -------------------------------------------- Field Value Generators --------------------------------------------

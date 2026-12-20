@@ -45,16 +45,82 @@ func TestMisc_Clone_FieldsUpToDate(t *testing.T) {
 	})
 }
 
-func TestMisc_Clone_Placeholder(t *testing.T) {
+func TestMisc_Clone_Nil(t *testing.T) {
 	t.Parallel()
 
-	// Misc uses the 'clone' directive on field(s): Cl.
-	// The generated Clone() method depends on convention-based clone functions that must be
-	// provided by the user. Once those functions are implemented, replace this placeholder
-	// with comprehensive tests for nil safety, round-trip, and mutation independence.
+	var x *Misc = nil
+	got, err := x.Clone()
+	if err != nil {
+		t.Fatalf("Clone() returned error: %v", err)
+	}
+	if got != nil {
+		t.Error("Clone() of nil should return nil")
+	}
+}
 
-	// Expected function signatures:
-	//   CloneMiscCl(x.Cl)
+// Misc copies Cl with your own CloneMisc<Field> function(s), whose results this
+// generator cannot predict, so TestMisc_Clone_DeepEqual and TestMisc_Clone_MutationIndependence
+// are not generated; the other tests leave those fields zero. Test them where the functions live.
 
-	t.Skip("clone-tagged fields require user-provided convention functions")
+// TestMisc_Clone_CopiesEveryField fails when Clone() leaves a field of a fully
+// populated Misc zero (fields tagged skip, empty or clone excepted).
+func TestMisc_Clone_CopiesEveryField(t *testing.T) {
+	t.Parallel()
+
+	clonetest.CopiesEveryField(t, (*Misc).Clone, "doppel", "doppelgen --package=$DIR")
+}
+
+func TestMisc_Clone_SkipFields(t *testing.T) {
+	t.Parallel()
+
+	// Build original with non-zero values for skip-tagged fields.
+	original := &Misc{
+		Fn: *new(func()),
+		Ch: *new(chan int),
+	}
+
+	clone, err := original.Clone()
+	if err != nil {
+		t.Fatalf("Clone() returned error: %v", err)
+	}
+
+	// Skip-tagged field Fn must be zero-valued in the clone.
+	if !reflect.DeepEqual(clone.Fn, *new(func())) {
+		t.Errorf("skip field Fn is not nil, want zero value")
+	}
+
+	// Skip-tagged field Ch must be zero-valued in the clone.
+	if !reflect.DeepEqual(clone.Ch, *new(chan int)) {
+		t.Errorf("skip field Ch = %v, want zero value", clone.Ch)
+	}
+
+}
+
+func TestMisc_Clone_EmptyFields(t *testing.T) {
+	t.Parallel()
+
+	// Build original with non-empty values for empty-tagged fields.
+	original := &Misc{
+		Em:  map[string]int{"test": 1},
+		EmP: &Item{},
+	}
+
+	clone, err := original.Clone()
+	if err != nil {
+		t.Fatalf("Clone() returned error: %v", err)
+	}
+
+	// Empty-tagged field Em: clone must be non-nil with length 0.
+	if clone.Em == nil {
+		t.Errorf("empty field Em: clone is nil, want non-nil empty map")
+	}
+	if len(clone.Em) != 0 {
+		t.Errorf("empty field Em: clone has length %d, want 0", len(clone.Em))
+	}
+
+	// Empty-tagged field EmP: clone must be non-nil.
+	if clone.EmP == nil {
+		t.Errorf("empty field EmP: clone is nil, want non-nil empty pointer")
+	}
+
 }

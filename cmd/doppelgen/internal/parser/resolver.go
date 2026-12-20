@@ -18,6 +18,7 @@ import (
 	"io/fs"
 	"maps"
 	"os"
+	"path"
 	"slices"
 	"strings"
 	"sync"
@@ -34,9 +35,10 @@ type TypeResolver struct {
 	ModulePath string // ModulePath is the module declaration from go.mod (e.g. "github.com/seyallius/doppel").
 	ModuleRoot string // ModuleRoot is the absolute filesystem path of the directory containing go.mod.
 
-	mu    sync.RWMutex
-	cache map[string]*ParseResult  // keyed by import path
-	named map[string]importedNamed // keyed by import path; see namedTypes
+	mu     sync.RWMutex
+	cache  map[string]*ParseResult  // keyed by import path
+	named  map[string]importedNamed // keyed by import path; see namedTypes
+	warned map[string]struct{}      // import paths WarnIfMissing has reported
 }
 
 // importedNamed is a project package's name and its named non-struct types.
@@ -55,6 +57,7 @@ func NewTypeResolver(modulePath, moduleRoot string) *TypeResolver {
 		ModuleRoot: moduleRoot,
 		cache:      make(map[string]*ParseResult),
 		named:      make(map[string]importedNamed),
+		warned:     make(map[string]struct{}),
 	}
 }
 
@@ -133,20 +136,38 @@ func (r *TypeResolver) GetOrParse(importPath, tagKey string) (*ParseResult, erro
 	return result, nil
 }
 
-// WarnIfMissing emits a stderr warning when a project-internal import path cannot be
-// resolved — e.g. when a type has been renamed or a go.mod dependency is missing.
-// This is a best-effort diagnostic; it does not halt generation.
+// WarnIfMissing emits a stderr warning when an import path that is not under the module sits
+// next to it: it starts with the module path's parent (github.com/org/ for github.com/org/app),
+// so it may be a project package that moved or whose go.mod entry is missing. Imports of other
+// owners (github.com/xorm-io/xorm for github.com/casdoor/casdoor) are ordinary third-party
+// packages and are not reported. Each path is reported once per run. This is a best-effort
+// diagnostic; it does not halt generation.
 func (r *TypeResolver) WarnIfMissing(importPath string) {
 	if r.IsProjectInternal(importPath) {
 		return
 	}
 
-	// Only warn for paths that look like they should be internal (same org prefix etc.)
-	if strings.HasPrefix(importPath, strings.Split(r.ModulePath, "/")[0]) {
-		_, _ = fmt.Fprintf(os.Stderr,
-			"doppelgen: warning: import path %q looks internal but is not under module %q — treating as third-party\n",
-			importPath, r.ModulePath)
+	owner := path.Dir(r.ModulePath)
+	if owner == "." {
+		owner = r.ModulePath
 	}
+	if !strings.HasPrefix(importPath, owner+"/") {
+		return
+	}
+
+	r.mu.Lock()
+	if r.warned == nil {
+		r.warned = make(map[string]struct{})
+	}
+	_, seen := r.warned[importPath]
+	r.warned[importPath] = struct{}{}
+	r.mu.Unlock()
+	if seen {
+		return
+	}
+	_, _ = fmt.Fprintf(os.Stderr,
+		"doppelgen: warning: import path %q looks internal but is not under module %q — treating as third-party\n",
+		importPath, r.ModulePath)
 }
 
 // namedTypes returns the package name and named non-struct types (collectNamedTypes) of the

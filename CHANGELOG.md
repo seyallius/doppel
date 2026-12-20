@@ -1,5 +1,15 @@
 # Changelog
 
+## v1.6.1
+
+Fixes from the casdoor upgrade to v1.6.0. Regenerate (`go generate ./...`); the only generated files that change are those of structs with a `doppel:"clone"` field (new tests, below) and `--strict` files whose source file imports a package that clashes with doppel's.
+
+### Fixed
+
+- `--strict` copied every import of the source file into the generated file. A source file importing `github.com/xorm-io/core` (a package named `core`) gave `core redeclared in this block` and `imported and not used`. Only the imports the guard's field types use are emitted now, and a used import whose name clashes with a package the generated code needs (`core`, `manual`, `util`) is imported as `src<name>` and the guard spelled with it.
+- A struct with a `doppel:"clone"` field got a skipped placeholder instead of its tests. It now gets `FieldsUpToDate`, `Nil`, `CopiesEveryField` and the skip, shallow and empty tests. `DeepEqual` and `MutationIndependence` stay out, because they depend on what your function returns (a comment says so). The clone-tagged fields are left zero in the tests, so your function is called with a zero value, never a made-up one, and `CopiesEveryField` does not check them. Needs `clonetest` from this version.
+- `import path ... looks internal but is not under module` was reported for every third-party import (`github.com/xorm-io/xorm`, ...), several times per run, because it only compared the host. It is now reported only for an import that shares the module path's owner (`github.com/casdoor/` for `github.com/casdoor/casdoor`) and once per path.
+
 ## v1.6.0
 
 ### Changed (read before regenerating)

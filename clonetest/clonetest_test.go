@@ -107,3 +107,26 @@ func TestFieldsUpToDate(t *testing.T) {
 		}
 	}
 }
+
+type cloneTagged struct {
+	Name string
+	Meta map[string]string `doppel:"clone"`
+}
+
+// A clone-tagged field is copied by the user's own function: the check leaves it zero and does
+// not report it, even when Clone() does not copy it.
+func TestCopiesEveryField_CloneTaggedFieldIsExempt(t *testing.T) {
+	var seen map[string]string
+	clone := func(x *cloneTagged) (*cloneTagged, error) {
+		seen = x.Meta
+		return &cloneTagged{Name: x.Name}, nil // Meta dropped on purpose
+	}
+	rec := &recorder{}
+	CopiesEveryField(rec, clone, "doppel", "regen")
+	if len(rec.msgs) > 0 {
+		t.Errorf("a clone-tagged field was reported: %v", rec.msgs)
+	}
+	if seen != nil {
+		t.Errorf("the user's function received a made-up value for a clone-tagged field: %v", seen)
+	}
+}

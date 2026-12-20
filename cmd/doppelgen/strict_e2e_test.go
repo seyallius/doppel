@@ -143,3 +143,42 @@ func TestRegenCommand_IncludesStrict(t *testing.T) {
 		}
 	}
 }
+
+// A source file importing a package named core (xorm-io/core) must not make the generated file
+// import it twice under that name, or at all when the guard has no use for it; when a guarded
+// field's type does come from it, it is imported under another name.
+func TestE2E_Strict_SourceImportNamedCore(t *testing.T) {
+	dir, goTest := newTestModule(t, "example.com/sc")
+	writeFile(t, dir, "xcore/xcore.go", "package core\n\ntype Cacher interface{ Get() string }\ntype PK []interface{}\n")
+	writeFile(t, dir, "obj/obj.go", `package obj
+
+import "example.com/sc/xcore"
+
+// Unused in the fields of Plain: the guard must not import it.
+var _ core.PK
+
+type Plain struct {
+	Name string
+	Tags []string
+}
+
+// Uses a type of the clashing package: the guard imports it as srccore.
+type Cached struct {
+	Name  string
+	Cache core.Cacher `+"`doppel:\"shallow\"`"+`
+	Keys  core.PK     `+"`doppel:\"shallow\"`"+`
+}
+`)
+	cfg := &types.GeneratorConfig{Packages: []string{dir + "/obj"}, Tag: "doppel", Strict: []string{"*"}}
+	if err := run(cfg); err != nil {
+		t.Fatalf("run(): %v", err)
+	}
+	plain := readFile(t, dir, "obj/plain.clone_gen.go")
+	if strings.Contains(plain, "xcore") {
+		t.Errorf("Plain's file imports a package its guard does not use:\n%s", plain)
+	}
+	requireIn(t, readFile(t, dir, "obj/cached.clone_gen.go"), `srccore "example.com/sc/xcore"`, "Cache srccore.Cacher")
+	if out, ok := goTest(); !ok {
+		t.Fatalf("strict files do not compile:\n%s", out)
+	}
+}

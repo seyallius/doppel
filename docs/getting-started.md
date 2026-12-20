@@ -109,7 +109,7 @@ boilerplate from Step 2.
 Install it as a tool of your module, pinned to a version (Go 1.24+):
 
 ```bash
-go get -tool github.com/seyallius/doppel/cmd/doppelgen@v1.6.0
+go get -tool github.com/seyallius/doppel/cmd/doppelgen@v1.6.1
 ```
 
 `go mod tidy` then keeps the generator's dependencies in `go.sum`. With a plain
@@ -250,10 +250,11 @@ Not all sub-tests are generated for every struct — only the ones relevant
 to the fields and directives present. For example, a struct with no skip
 fields will not get a `SkipFields` test.
 
-Structs that use the `clone` directive (convention-based functions) receive
-`FieldsUpToDate` and a placeholder test instead of the others, since the convention functions must be provided
-by the user before `Clone()` can be called. The placeholder includes a
-`t.Skip()` call and comments listing the expected function signatures.
+Structs that use the `clone` directive (convention-based functions) get every test that does
+not depend on what your function returns: `FieldsUpToDate`, `Nil`, `CopiesEveryField` and the
+skip, shallow and empty tests. The clone-tagged fields stay zero in those tests, so your function
+is called with a zero value, never a made-up one. `DeepEqual` and `MutationIndependence` are left
+out (a comment in the file says so); test those fields where the functions live.
 
 Run the generated tests just like any other Go test:
 

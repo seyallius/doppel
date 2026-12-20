@@ -35,10 +35,11 @@ type TypeResolver struct {
 	ModulePath string // ModulePath is the module declaration from go.mod (e.g. "github.com/seyallius/doppel").
 	ModuleRoot string // ModuleRoot is the absolute filesystem path of the directory containing go.mod.
 
-	mu     sync.RWMutex
-	cache  map[string]*ParseResult  // keyed by import path
-	named  map[string]importedNamed // keyed by import path; see namedTypes
-	warned map[string]struct{}      // import paths WarnIfMissing has reported
+	mu       sync.RWMutex
+	cache    map[string]*ParseResult  // keyed by import path
+	named    map[string]importedNamed // keyed by import path; see namedTypes
+	warned   map[string]struct{}      // import paths WarnIfMissing has reported
+	requires []string                 // module paths go.mod requires: imports under them are declared dependencies
 }
 
 // importedNamed is a project package's name and its named non-struct types.
@@ -58,6 +59,7 @@ func NewTypeResolver(modulePath, moduleRoot string) *TypeResolver {
 		cache:      make(map[string]*ParseResult),
 		named:      make(map[string]importedNamed),
 		warned:     make(map[string]struct{}),
+		requires:   ParseRequires(moduleRoot),
 	}
 }
 
@@ -138,7 +140,7 @@ func (r *TypeResolver) GetOrParse(importPath, tagKey string) (*ParseResult, erro
 
 // WarnIfMissing emits a stderr warning when an import path that is not under the module sits
 // next to it: it starts with the module path's parent (github.com/org/ for github.com/org/app),
-// so it may be a project package that moved or whose go.mod entry is missing. Imports of other
+// so it may be a project package that moved or whose go.mod entry is missing. An import under a module that go.mod requires is a declared dependency and is not reported. Imports of other
 // owners (github.com/xorm-io/xorm for github.com/casdoor/casdoor) are ordinary third-party
 // packages and are not reported. Each path is reported once per run. This is a best-effort
 // diagnostic; it does not halt generation.
@@ -153,6 +155,11 @@ func (r *TypeResolver) WarnIfMissing(importPath string) {
 	}
 	if !strings.HasPrefix(importPath, owner+"/") {
 		return
+	}
+	for _, mod := range r.requires {
+		if importPath == mod || strings.HasPrefix(importPath, mod+"/") {
+			return // a declared dependency, not a project package that went missing
+		}
 	}
 
 	r.mu.Lock()

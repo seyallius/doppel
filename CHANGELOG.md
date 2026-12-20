@@ -1,5 +1,11 @@
 # Changelog
 
+## v1.6.2
+
+### Fixed
+
+- The `import path ... looks internal but is not under module` warning is no longer printed for an import under a module that the module's `go.mod` requires (`github.com/casdoor/xorm-adapter/v3` for casdoor): it is a declared dependency, not a project package that went missing. The warning remains for a path next to the module that `go.mod` does not require.
+
 ## v1.6.1
 
 Fixes from the casdoor upgrade to v1.6.0. Regenerate (`go generate ./...`); the only generated files that change are those of structs with a `doppel:"clone"` field (new tests, below) and `--strict` files whose source file imports a package that clashes with doppel's.

@@ -83,6 +83,35 @@ func ParseModulePath(moduleRoot string) (string, error) {
 	return "", fmt.Errorf("module directive not found in %q", gomodPath)
 }
 
+// ParseRequires returns the module paths the go.mod in moduleRoot requires (both the
+// `require path version` form and `require ( ... )` blocks). An unreadable go.mod gives nil.
+func ParseRequires(moduleRoot string) []string {
+	data, err := os.ReadFile(filepath.Join(moduleRoot, "go.mod"))
+	if err != nil {
+		return nil
+	}
+	var mods []string
+	inBlock := false
+	for _, line := range strings.Split(string(data), "\n") {
+		if i := strings.Index(line, "//"); i >= 0 {
+			line = line[:i]
+		}
+		fields := strings.Fields(line)
+		switch {
+		case len(fields) == 0:
+		case inBlock && fields[0] == ")":
+			inBlock = false
+		case inBlock:
+			mods = append(mods, fields[0])
+		case fields[0] == "require" && len(fields) >= 2 && fields[1] == "(":
+			inBlock = true
+		case fields[0] == "require" && len(fields) >= 3:
+			mods = append(mods, fields[1])
+		}
+	}
+	return mods
+}
+
 // -------------------------------------------- Internal Helpers --------------------------------------------
 
 // importPathToLocalDir maps a full Go import path to a local filesystem directory
